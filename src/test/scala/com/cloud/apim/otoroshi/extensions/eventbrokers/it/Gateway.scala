@@ -12,7 +12,7 @@ import org.apache.pekko.stream.scaladsl.{Flow, Framing, Keep, Sink, Source}
 import org.apache.pekko.util.ByteString
 import otoroshi.api.Otoroshi
 import otoroshi.events.OtoroshiEvent
-import otoroshi.models.{EntityLocation, RoundRobin}
+import otoroshi.models.{ApiKey, EntityLocation, RouteIdentifier, RoundRobin}
 import otoroshi.next.models.*
 import otoroshi.next.plugins.api.NgPluginHelper
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.EventBrokersExtension
@@ -285,6 +285,21 @@ object Gateway {
     )
 
   def deleteRoute(route: NgRoute): WSResponse = await(admin(s"/api/routes/${route.id}").delete())
+
+  /** an api key authorized on the route, with this metadata: its client id and secret */
+  def createApikey(route: NgRoute, metadata: Map[String, String] = Map.empty): (String, String) = {
+    val id     = uniq("apikey")
+    val secret = uniq("secret")
+    val apikey = ApiKey(clientId = id, clientSecret = secret, clientName = id, authorizedEntities = Seq(RouteIdentifier(route.id)), metadata = metadata)
+    val res    = await(admin("/api/apikeys").post(Json.stringify(apikey.json)))
+    if (res.status > 299) throw new RuntimeException(s"could not create the api key: ${res.status} ${res.body}")
+    eventually(s"api key $id in the proxy state")(instance.env.proxyState.apikey(id).isDefined)
+    (id, secret)
+  }
+
+  /** the header a call of the api key sends */
+  def basicAuth(apikey: (String, String)): (String, String) =
+    "Authorization" -> s"Basic ${java.util.Base64.getEncoder.encodeToString(s"${apikey._1}:${apikey._2}".getBytes("UTF-8"))}"
 
   // -----------------------------------------------------------------------------------------------
   // calling the routes. each call gets its own connection, so ending a stream really hangs up on the

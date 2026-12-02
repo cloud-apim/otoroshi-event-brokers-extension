@@ -19,6 +19,8 @@ Taken on 2026-10-22, not to be discussed again:
 | New broker | **ActiveMQ Artemis** |
 | Webhooks | a **Redis shared between the nodes** (Otoroshi's stateful clients API), always required except on a single instance |
 | Name | **otoroshi-event-brokers-extension** (the extension id and its configuration keys stay as they are) |
+| Events Studio gateway (2026-12-02) | a **new plugin, `EventsGateway`**, serves the channels of a workspace route, rather than one instance of the existing plugins per channel and direction |
+| Events Studio brokers (2026-12-02) | a workspace may **name a connection it does not own** (read only), besides the ones it creates |
 
 ## Phase 0: foundations
 
@@ -91,6 +93,28 @@ Taken on 2026-10-22, not to be discussed again:
   webhooks and the integrations, operations (status, events, metrics, cluster, troubleshooting), a
   reference (configuration, options, admin api, events, plugins)
 - [x] Readme reduced to an overview pointing to the site
+
+## Phase 6: Events Studio
+
+A console organised by workspace, like AI Studio and Threat Studio: an endpoint ready to use (one
+preconfigured route), its brokers, its channels, its keys, a console to try it and its dashboards. It
+stores nothing of its own: a workspace is a team and a route found back by their metadata. The design is in
+[design/events-studio.md](design/events-studio.md). Every step on one branch (`studio/events-studio`),
+one pull request at the end:
+
+- [x] `EventsGateway`: one plugin serving the channels of a route (`/channels/:name/events` to publish and
+  consume, ndjson or server-sent events, `/ws`, `/request`, `/asyncapi.json`), api key scopes per channel
+  and operation (`event_brokers_scopes`); one class is both the http and the websocket plugin. What the
+  plugins serve moved to `Serving`, shared by the gateway and the single-connection plugins
+- [ ] Traffic by channel and topic, `EventBrokerTrafficReport` sent by each node, the
+  `cloud-apim.event-brokers-traffic` projection, the `cloudapim_events_*` queries, a seeded dashboard
+- [ ] Studio shell: html page, assets, bootstrap, settings in the danger zone, theme, build (`mise.toml`,
+  assembly refused without the front, CI and release), entry in the backoffice; workspaces created,
+  updated and deleted through the studio admin api, operations registry (`core/ops.js`)
+- [ ] Brokers (owned and shared), channels, keys: api and pages; overview with its quickstart; console
+  (publish, live tail, peek, request reply)
+- [ ] Activity, logs, API page (snippets, AsyncAPI), webhooks, settings
+- [ ] Documentation of the studio and of the plugin, front checked in a real backoffice
 
 ## Housekeeping
 

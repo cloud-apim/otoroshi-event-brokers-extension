@@ -25,7 +25,7 @@ const sidebars = {
       type: 'category',
       label: 'Routes',
       collapsed: false,
-      items: ['routes/plugins', 'routes/publishing', 'routes/consuming', 'routes/sse-and-websockets', 'routes/request-reply'],
+      items: ['routes/plugins', 'routes/events-gateway', 'routes/publishing', 'routes/consuming', 'routes/sse-and-websockets', 'routes/request-reply'],
     },
     'cloudevents',
     {

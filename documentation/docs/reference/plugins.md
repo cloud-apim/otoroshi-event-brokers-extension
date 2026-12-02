@@ -12,6 +12,7 @@ description: The identifiers of the plugins of the extension.
 | Cloud APIM - SSE events consumer | `cp:otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.SseEventConsumer` |
 | Cloud APIM - Websocket Ingester/Consumer | `cp:otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.IngesterConsumerWebsocket` |
 | Cloud APIM - Events request reply | `cp:otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.HttpEventsRequestReply` |
+| Cloud APIM - Events gateway | `cp:otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.EventsGateway` |
 | Cloud APIM - Event brokers exporter (a data exporter) | `cp:otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.EventBrokersDataExporter` |
 
 A route with a plugin, through the admin API:

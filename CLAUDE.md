@@ -96,15 +96,20 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   protocol (addresses, routing types, queues), not jms; a subscription's session delivers on a thread
   that waits while the subscriber is behind (the consumer window then stops the broker)
 - **plugins/** - `HttpEventsIngester`, `HttpEventsConsumer` (http.scala), `SseEventConsumer` (sse.scala),
-  `IngesterConsumerWebsocket` (ws.scala), `HttpEventsRequestReply` (reply.scala), `EventBrokersDataExporter`
-  (exporter.scala); events.scala reads requests into events (`Ingest`), writes
+  `IngesterConsumerWebsocket` (ws.scala), `HttpEventsRequestReply` (reply.scala), `EventsGateway`
+  (gateway.scala), `EventBrokersDataExporter` (exporter.scala). They only read their config: what they
+  serve is in serving.scala (`Serving.publish`, `consume`, `stream`, `websocket`, `requestReply`), called
+  by the single-connection plugins with their config and by the gateway with the one of the channel a call
+  names. channels.scala holds the gateway's config (`EventsGatewayConfig`, `GatewayChannel`), the scopes of
+  the api keys (`Scopes`, `event_brokers_scopes` metadata), its paths (`GatewayEndpoint`, read from the end
+  of the path) and its AsyncAPI document; events.scala reads requests into events (`Ingest`), writes
   them (`Output`, `OutputFormat`: cloudevents or raw) and makes the SSE ids (`SseIds`: kafka offsets,
   redis stream ids, pulsar message ids, rabbitmq stream offsets, for `Last-Event-ID` resume); utils.scala holds the shared plugin config
   (`EventBrokerPluginConfig`: `options` fixed by the route and evaluated with the expression language,
   `allowed_overrides`, `allowed_topics`), `CallOptions` (the policy: a caller option not allowed is a
   400, caller values are never evaluated, per-event routing is checked too), `subscriptionSpec`
   (options to `SubscriptionSpec`), `subscribe`, `handOver` and `publishAll` (batches of 100 / 10 ms).
-  ws.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
+  serving.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
   Test routes allow every option (`Gateway.everythingAllowed`); `PolicySuite` tests the policy
 - **src/main/resources/cloudapim/extensions/event-brokers/** - backoffice page (plain JS, no build) and icon
 

@@ -12,6 +12,7 @@ description: The plugins that put a connection behind a route, and what a route 
 | **Cloud APIM - SSE events consumer** | streams events as server-sent events ([SSE and websockets](./sse-and-websockets.md)) |
 | **Cloud APIM - Websocket Ingester/Consumer** | publishes incoming frames, streams events back ([SSE and websockets](./sse-and-websockets.md)) |
 | **Cloud APIM - Events request reply** | publishes the request, answers with the event replying to it ([Request reply](./request-reply.md)) |
+| **Cloud APIM - Events gateway** | serves several channels, each bound to a connection, on one route: all of the above, and an AsyncAPI document ([The events gateway](./events-gateway.md)) |
 
 Their identifiers are in the [reference](../reference/plugins.md). They call no backend: the target of
 their route does not matter.
