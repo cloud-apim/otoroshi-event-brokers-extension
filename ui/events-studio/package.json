@@ -1,0 +1,21 @@
+{
+  "name": "events-studio",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Events Studio: event APIs ready to use on top of the Otoroshi Event Brokers extension",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "5.3.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.1.1",
+    "vite": "8.3.0"
+  }
+}

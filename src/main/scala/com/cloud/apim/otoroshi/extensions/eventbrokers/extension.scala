@@ -3,6 +3,7 @@ package otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers
 import org.apache.pekko.stream.scaladsl.StreamConverters
 import org.apache.pekko.util.ByteString
 import com.cloud.apim.otoroshi.extensions.eventbrokers.{ConnectionManager, ConnectionManagerSettings, ConnectionTryout, EventBrokerTrafficReport, EventBrokersWorkflows, ReplyListeners, Traffic, WebhookLocks, WebhookManager, WebhookManagerSettings}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.studio.{EventsStudio, EventsStudioApi}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.{DashboardSeeding, EventBrokersConnectionsProjection, EventBrokersDashboards, EventBrokersQueries, EventBrokersTrafficProjection}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.entities._
 import otoroshi.env.Env
@@ -91,6 +92,12 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
   /** the replies this node waits for, for the request reply plugin */
   lazy val replies: ReplyListeners = new ReplyListeners(env, connections)
 
+  /** Events Studio: its page, assets and console, and its admin api */
+  lazy val studio: EventsStudio       = new EventsStudio(env)
+  lazy val studioApi: EventsStudioApi = new EventsStudioApi(env, this)
+
+  override def backofficeAuthRoutes(): Seq[AdminExtensionBackofficeAuthRoute] = studio.backofficeRoutes
+
   override def start(): Unit = {
     logger.info("the 'Event Brokers Extension' is enabled !")
     connections.start()
@@ -117,7 +124,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
 
   // what this node sees: every node has its own clients, and the admin api answers for the node
   // serving it (the leader, in a cluster)
-  override def adminApiRoutes(): Seq[AdminExtensionAdminApiRoute] = Seq(
+  override def adminApiRoutes(): Seq[AdminExtensionAdminApiRoute] = studioApi.routes ++ Seq(
     AdminExtensionAdminApiRoute(
       "GET",
       "/api/extensions/cloud-apim/event-brokers/connections/_status",
@@ -219,7 +226,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
   lazy val eventBrokerWebhooksPageCode    = getResourceCode("cloudapim/extensions/event-brokers/EventBrokerWebhooksPage.js")
   lazy val imgCode = getResourceCode("cloudapim/extensions/event-brokers/icon.svg")
 
-  override def assets(): Seq[AdminExtensionAssetRoute] = Seq(
+  override def assets(): Seq[AdminExtensionAssetRoute] = studio.assetRoutes ++ Seq(
     AdminExtensionAssetRoute(
       path = "/extensions/assets/cloud-apim/extensions/event-brokers/icon.svg",
       handle = (_: AdminExtensionRouterContext[AdminExtensionAssetRoute], _: RequestHeader) => {
@@ -255,6 +262,14 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
              |        description: 'All the features provided the Cloud APIM Event Brokers extension',
              |        features: [
              |          {
+             |            title: 'Events Studio',
+             |            description: 'Event APIs ready to use: brokers, channels, keys, a console and dashboards',
+             |            absoluteImg: '/extensions/assets/cloud-apim/extensions/event-brokers/icon.svg',
+             |            link: '/extensions/cloud-apim/events-studio',
+             |            display: () => true,
+             |            icon: () => 'fa-wave-square',
+             |          },
+             |          {
              |            title: 'Event broker connections',
              |            description: 'All your event broker connections',
              |            absoluteImg: '/extensions/assets/cloud-apim/extensions/event-brokers/icon.svg',
@@ -274,6 +289,14 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
              |      }],
              |      features: [
              |        {
+             |          title: 'Events Studio',
+             |          description: 'Event APIs ready to use: brokers, channels, keys, a console and dashboards',
+             |          absoluteImg: '/extensions/assets/cloud-apim/extensions/event-brokers/icon.svg',
+             |          link: '/extensions/cloud-apim/events-studio',
+             |          display: () => true,
+             |          icon: () => 'fa-wave-square',
+             |        },
+             |        {
              |          title: 'Event broker connections',
              |          description: 'All your Event broker connections',
              |          absoluteImg: '/extensions/assets/cloud-apim/extensions/event-brokers/icon.svg',
@@ -292,6 +315,12 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
              |      ],
              |      sidebarItems: [
              |        {
+             |          title: 'Events Studio',
+             |          text: 'Event APIs ready to use',
+             |          path: 'extensions/cloud-apim/events-studio',
+             |          icon: 'wave-square'
+             |        },
+             |        {
              |          title: 'Event broker connections',
              |          text: 'All your Event broker connections',
              |          path: 'extensions/cloud-apim/event-brokers/connections',
@@ -305,6 +334,14 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
              |        }
              |      ],
              |      searchItems: [
+             |        {
+             |          action: () => {
+             |            window.location.href = `/extensions/cloud-apim/events-studio`
+             |          },
+             |          env: React.createElement('span', { className: "fas fa-wave-square" }, null),
+             |          label: 'Events Studio',
+             |          value: 'eventsstudio',
+             |        },
              |        {
              |          action: () => {
              |            window.location.href = `/bo/dashboard/extensions/cloud-apim/event-brokers/connections`
@@ -322,7 +359,39 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
              |          value: 'eventbrokerwebhooks',
              |        }
              |      ],
+             |      dangerZoneParts: [
+             |        {
+             |          title: 'Events Studio',
+             |          flow: [
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.enabled`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.domain`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.exposure`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.public_scheme`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.public_port`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_throttling_quota`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_daily_quota`,
+             |            `extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_monthly_quota`,
+             |          ],
+             |          schema: {
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.enabled`]: { type: 'bool', props: { label: 'Events Studio enabled', help: 'Expose the Events Studio console at /extensions/cloud-apim/events-studio' } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.domain`]: { type: 'string', props: { label: 'Workspaces domain', placeholder: '${env.domain}', help: 'The domain the event APIs of the workspaces are exposed on' } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.exposure`]: { type: 'select', props: { label: 'Workspaces exposure', possibleValues: [{ label: 'Subdomain (<workspace>.<domain>)', value: 'subdomain' }, { label: 'Path (<domain>/<workspace>)', value: 'path' }] } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.public_scheme`]: { type: 'select', props: { label: 'Public scheme', possibleValues: [{ label: 'https', value: 'https' }, { label: 'http', value: 'http' }] } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.public_port`]: { type: 'number', props: { label: 'Public port', help: 'The port in the urls of the workspaces. Empty: the port otoroshi is exposed on' } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_throttling_quota`]: { type: 'number', props: { label: 'Default api key throttling quota', placeholder: '10000000' } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_daily_quota`]: { type: 'number', props: { label: 'Default api key daily quota', placeholder: '10000000' } },
+             |            [`extensions.cloud-apim_extensions_eventbrokers.eventsstudio.default_monthly_quota`]: { type: 'number', props: { label: 'Default api key monthly quota', placeholder: '10000000' } },
+             |          }
+             |        }
+             |      ],
              |      routes: [
+             |        {
+             |          path: '/extensions/cloud-apim/events-studio',
+             |          component: (props) => {
+             |            window.location.href = '/extensions/cloud-apim/events-studio';
+             |            return null;
+             |          }
+             |        },
              |        {
              |          path: '/extensions/cloud-apim/event-brokers/webhooks/:taction/:titem',
              |          component: (props) => {

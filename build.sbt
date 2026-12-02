@@ -5,6 +5,10 @@ ThisBuild / version          := "1.0.0-dev"
 ThisBuild / organization     := "com.cloud-apim"
 ThisBuild / organizationName := "Cloud-APIM"
 
+// Events Studio is built by vite (ui/events-studio, `mise run studio:build`) into the resources, and the build is not
+// committed: a jar without it would serve an empty studio page
+lazy val studioBuildCheck = taskKey[Unit]("fails when the studio front is not built in the resources")
+
 lazy val excludesSlf4j = Seq(
   ExclusionRule(organization = "org.slf4j"),
 )
@@ -23,6 +27,16 @@ lazy val root = (project in file("."))
       "-Wconf:msg=package scala contains object and package with same name:s",
     ),
     assembly / test  := {},
+    studioBuildCheck := {
+      val manifest = (Compile / resourceDirectory).value / "cloudapim" / "extensions" / "event-brokers" / "studio" / "manifest.json"
+      if (!manifest.exists()) {
+        throw new sbt.internal.util.MessageOnlyException(
+          s"the studio front is not built ($manifest is missing): run `mise run studio:build`, or `npm install && npm run build` in ui/events-studio"
+        )
+      }
+    },
+    // checked before anything else runs: a fresh checkout fails at once, not after a full compile
+    assembly := Def.sequential(studioBuildCheck, sbtassembly.Assembly.assemblyTask(assembly)).value,
     assembly / assemblyJarName := "otoroshi-event-brokers-extension-assembly_3-dev.jar",
     // otoroshi already provides the exact same scala3-library at runtime, no need to ship a
     // second copy of the whole stdlib in the plugin jar

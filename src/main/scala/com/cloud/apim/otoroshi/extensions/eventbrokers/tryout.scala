@@ -69,26 +69,32 @@ object ConnectionTryout {
   }
 
   def peek(connections: ConnectionManager, id: String, request: RequestHeader)(using env: Env, ec: ExecutionContext): Future[Result] = {
+    val take   = request.getQueryString("take").flatMap(_.toIntOption).getOrElse(10)
+    val within = request.getQueryString("within").flatMap(_.toLongOption).getOrElse(5000L)
+    peekWith(connections, id, options(request, without = Set("take", "within", "delivery")), take, within)
+  }
+
+  /** at most `take` events (1 to 1000) of what `asked` reads, or what came within `within` millis (100 to 60000) */
+  def peekWith(connections: ConnectionManager, id: String, asked: JsObject, take: Int, within: Long)(using env: Env, ec: ExecutionContext): Future[Result] = {
     given Materializer = env.otoroshiMaterializer
-    val take   = request.getQueryString("take").flatMap(_.toIntOption).getOrElse(10).max(1).min(1000)
-    val within = request.getQueryString("within").flatMap(_.toLongOption).getOrElse(5000L).max(100L).min(60000L).millis
+    val most     = take.max(1).min(1000)
+    val duration = within.max(100L).min(60000L).millis
     connections.acquire(id) match {
       case Left(why)    => unavailable(why)
       case Right(lease) =>
         val client  = lease.client
-        val asked   = options(request, without = Set("take", "within", "delivery"))
         val anycast = asked.value.contains("queue") || (asked \ "routing_type").asOpt[String].contains("anycast")
         // nothing acked: what is acked as it is read is taken away, what is not goes back
         val keep    = client.capabilities.acks && (asked.value.contains("group") || client.config.kind == EventBrokerConnectionKind.RabbitMQ ||
           (client.config.kind == EventBrokerConnectionKind.Artemis && anycast))
-        val opts    = asked ++ Json.obj("delivery" -> (if (keep) "at-least-once" else "at-most-once"))
+        val opts    = (asked - "delivery") ++ Json.obj("delivery" -> (if (keep) "at-least-once" else "at-most-once"))
         lease.releasing(
           PluginUtils.subscribe(client, opts).flatMap {
             case Left(error)   => error.asResult()
             case Right(events) =>
               events
-                .take(take.toLong)
-                .takeWithin(within)
+                .take(most.toLong)
+                .takeWithin(duration)
                 .map(received => CloudEventBindings.fromMessage(received.message, client.config.kind).json)
                 .runWith(Sink.seq)
                 .map(found => Results.Ok(Json.obj("events" -> found, "acked" -> !keep)))

@@ -33,6 +33,20 @@ jobs:
 
       - uses: coursier/cache-action@v6
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/events-studio/package-lock.json
+
+      # the front of Events Studio: its operations against the routes of its api, and a build that works
+      - name: events studio front
+        working-directory: ui/events-studio
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+
       # pulling them inside the suites would count against their timeouts
       - name: pull the broker images
         run: |

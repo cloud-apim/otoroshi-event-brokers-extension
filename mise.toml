@@ -1,0 +1,53 @@
+# The tools and the tasks of the project (https://mise.jdx.dev).
+#
+#   mise install                  installs the tools below
+#   mise tasks                    lists the tasks
+#   mise run <task>               runs one
+
+[tools]
+java = "temurin-17"
+sbt = "1.12.9"
+# the Events Studio front (vite) and the documentation website
+node = "24"
+
+[tasks."studio:install"]
+description = "Install the dependencies of the Events Studio front"
+dir = "ui/events-studio"
+run = "npm install --no-audit --no-fund"
+
+[tasks."studio:dev"]
+description = "Run the Events Studio front against a local otoroshi: http://studio-dev.oto.tools:5175/extensions/cloud-apim/events-studio"
+dir = "ui/events-studio"
+run = "npm run dev"
+
+[tasks."studio:build"]
+description = "Build the Events Studio front into the extension resources (not committed)"
+dir = "ui/events-studio"
+run = "[ -d node_modules ] || npm install --no-audit --no-fund; npm run build"
+
+[tasks."studio:test"]
+description = "Check the operations of the Events Studio front against the routes of its api"
+dir = "ui/events-studio"
+run = "npm test"
+
+[tasks.compile]
+description = "Compile the extension"
+run = "sbt compile"
+
+[tasks.test]
+description = "Every suite (docker for the integration ones)"
+run = "sbt test"
+
+[tasks.assembly]
+description = "Build Events Studio and the extension jar"
+depends = ["studio:build"]
+run = "sbt assembly"
+
+[tasks.rebuild]
+description = "Build the jar, link it into the dev otoroshi (../otoroshi) and reload it"
+run = "./rebuild.sh"
+
+[tasks.docs]
+description = "Run the documentation website"
+dir = "documentation"
+run = "npm start"
