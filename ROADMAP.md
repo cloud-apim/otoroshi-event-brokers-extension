@@ -105,20 +105,20 @@ one pull request at the end:
 - [x] `EventsGateway`: one plugin serving the channels of a route (`/channels/:name/events` to publish and
   consume, ndjson or server-sent events, `/ws`, `/request`, `/asyncapi.json`), api key scopes per channel
   and operation (`event_brokers_scopes`); one class is both the http and the websocket plugin. What the
-  plugins serve moved to `Serving`, shared by the gateway and the single-connection plugins
+  plugins serve moved to `Serving`, shared by the gateway and the single-connection plugins ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
 - [x] Traffic by channel and topic, `EventBrokerTrafficReport` sent by each node, the
   `cloud-apim.event-brokers-traffic` and `cloud-apim.event-brokers-connections` projections, the
-  `cloudapim_events_*` queries, a seeded dashboard; what a websocket publishes is counted too
+  `cloudapim_events_*` queries, a seeded dashboard; what a websocket publishes is counted too ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
 - [x] Studio shell: html page, assets, bootstrap, settings in the danger zone, theme, build (`mise.toml`,
   assembly refused without the front, CI and release), entry in the backoffice; workspaces created,
-  updated and deleted through the studio admin api, operations registry (`core/ops.js`)
+  updated and deleted through the studio admin api, operations registry (`core/ops.js`) ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
 - [x] Brokers (owned and shared), channels, keys: api and pages; overview with its quickstart; console
-  (publish, live tail, peek, request reply)
-- [x] Activity, logs, API page (snippets, AsyncAPI), webhooks, settings
-- [x] Documentation of the studio and of the plugin
+  (publish, live tail, peek, request reply) ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
+- [x] Activity, logs, API page (snippets, AsyncAPI), webhooks, settings ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
+- [x] Documentation of the studio and of the plugin ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
 - [x] Checked in a real backoffice (a dev Otoroshi with an analytics exporter): a workspace, a broker, a
   channel, the console (publish, live, peek), a key and its scopes, the activity read from the projections,
-  then the same calls on the base URL of the workspace
+  then the same calls on the base URL of the workspace ([#12](https://github.com/cloud-apim/otoroshi-event-brokers-extension/pull/12))
 
 ## Housekeeping
 
