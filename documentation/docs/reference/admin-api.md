@@ -55,9 +55,10 @@ backoffice), every write is audited.
 | `GET`, `POST` | `/workspaces/<id>/channels` | its channels; a new one (`name`, `description`, `enabled`, `connection`, `operations`, `options`, `allowed_overrides`, `allowed_topics`) |
 | `GET`, `PUT`, `DELETE` | `/workspaces/<id>/channels/<name>` | a channel |
 | `GET` | `/workspaces/<id>/channels/<name>/_peek?take=&within=&from=` | what a channel holds, nothing acked |
-| `GET`, `POST` | `/workspaces/<id>/apikeys` | its keys; a new one (`name`, `description`, `enabled`, `scopes`, `valid_until`, `quotas`) |
-| `GET`, `PUT`, `DELETE` | `/workspaces/<id>/apikeys/<client id>` | a key |
-| `POST` | `/workspaces/<id>/apikeys/<client id>/_reset-secret` | a new secret |
+| `GET`, `POST` | `/workspaces/<id>/apikeys` | its keys, without their bearer; a new one (`name`, `description`, `enabled`, `scopes`, `valid_until`, `quotas`), answered with its bearer |
+| `GET`, `PUT`, `DELETE` | `/workspaces/<id>/apikeys/<client id>` | a key, without its bearer |
+| `GET` | `/workspaces/<id>/apikeys/<client id>/_reveal` | the key with its bearer, for who may change the workspace (audited) |
+| `POST` | `/workspaces/<id>/apikeys/<client id>/_reset-secret` | a new secret, and the key with its new bearer |
 | `GET`, `POST` | `/workspaces/<id>/webhooks` | its webhooks; a new one (`name`, `channel`, `endpoint`, `retry`, `max_in_flight`, `dead_letter`) |
 | `GET`, `PUT`, `DELETE` | `/workspaces/<id>/webhooks/<wid>` | a webhook |
 | `GET` | `/workspaces/<id>/webhooks/<wid>/_status` | its deliveries on this node |

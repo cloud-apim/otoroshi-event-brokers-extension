@@ -59,7 +59,7 @@ export function ApiPage() {
         </div>
         <p className="muted small" style={{ marginTop: 10 }}>
           {workspace.settings.keys_required
-            ? 'Every call names an API key: basic authorization with its client id and secret, or the Otoroshi-Client-Id and Otoroshi-Client-Secret headers.'
+            ? 'Every call sends the bearer of an API key: Authorization: Bearer otoapk_….'
             : 'This workspace does not require a key.'}{' '}
           <span className="mono">GET {workspace.base_url}/channels</span> lists the channels a caller may use, <span className="mono">GET {workspace.base_url}/asyncapi.json</span> describes
           them. Options a channel lets its callers set go in <span className="mono">x-ca-event-broker-opts-*</span> query params or headers.

@@ -486,11 +486,17 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
 
   private val ScopePattern = "^[A-Za-z0-9*][A-Za-z0-9._~*-]{0,127}(:(publish|subscribe|request|\\*))?$".r
 
-  private def apikeyJson(apikey: JsObject): JsObject = {
+  /**
+   * A key as the studio shows it: callers send its bearer (`Authorization: Bearer otoapk_<client id>_<signature>`).
+   * The secret part is only given when the key is created, when its secret is reset, and when someone who manages
+   * the keys reveals it; the client secret itself never leaves.
+   */
+  private def apikeyJson(apikey: JsObject, withBearer: Boolean = false): JsObject = {
     val clientId = apikey.select("clientId").asString
     Json.obj(
       "client_id"     -> clientId,
-      "client_secret" -> apikey.select("clientSecret").asOpt[JsValue].getOrElse(JsNull).as[JsValue],
+      // what is not secret in the bearer
+      "bearer_prefix" -> s"otoapk_${clientId}_",
       "name"          -> apikey.select("clientName").asOptString.getOrElse(clientId),
       "description"   -> apikey.select("description").asOptString.getOrElse(""),
       "enabled"       -> apikey.select("enabled").asOptBoolean.getOrElse(true),
@@ -503,7 +509,16 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
         "daily_quota"      -> apikey.select("dailyQuota").asOpt[JsValue].getOrElse(JsNull).as[JsValue],
         "monthly_quota"    -> apikey.select("monthlyQuota").asOpt[JsValue].getOrElse(JsNull).as[JsValue]
       )
-    )
+    ) ++ (if (withBearer) Json.obj("bearer" -> apikey.select("bearer").asOpt[JsValue].getOrElse(JsNull).as[JsValue]) else Json.obj())
+  }
+
+  /** the bearer of a key, for who may manage the keys of the workspace: audited */
+  private def revealApikey(ws: Workspace, clientId: String)(using call: StudioApiRequest): Future[JsObject] = {
+    writable(ws)
+    workspaceApikey(ws, clientId).map { key =>
+      audit("REVEAL_APIKEY", s"$auditLabel revealed the bearer of an api key", Json.obj("workspace" -> ws.id, "client_id" -> clientId))
+      apikeyJson(key, withBearer = true)
+    }
   }
 
   private def workspaceApikey(ws: Workspace, clientId: String)(using call: StudioApiRequest): Future[JsObject] =
@@ -560,7 +575,7 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
     for {
       saved <- if (existing.isDefined) Apikeys.update(apikey) else Apikeys.create(apikey)
       fresh <- Apikeys.get(Apikeys.idOf(saved)).map(_.getOrElse(saved))
-    } yield apikeyJson(fresh)
+    } yield apikeyJson(fresh, withBearer = existing.isEmpty)
   }
 
   private def resetApikeySecret(ws: Workspace, clientId: String)(using call: StudioApiRequest): Future[JsObject] = {
@@ -570,7 +585,7 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       rotation = objOf(key.select("rotation")) - "nextSecret" - "bearer"
       saved   <- Apikeys.update((key ++ Json.obj("clientSecret" -> randomId(64), "rotation" -> rotation)) - "bearer")
       fresh   <- Apikeys.get(clientId).map(_.getOrElse(saved))
-    } yield apikeyJson(fresh)
+    } yield apikeyJson(fresh, withBearer = true)
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -753,6 +768,7 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
     route("PUT", "/workspaces/:id/apikeys/:kid", wantsBody = true) {
       withWorkspace(ws => workspaceApikey(ws, call.param("kid")).flatMap(k => saveApikey(ws, call.form, Some(k))).map(ok))
     },
+    route("GET", "/workspaces/:id/apikeys/:kid/_reveal")(withWorkspace(ws => revealApikey(ws, call.param("kid")).map(ok))),
     route("POST", "/workspaces/:id/apikeys/:kid/_reset-secret")(withWorkspace(ws => resetApikeySecret(ws, call.param("kid")).map(ok))),
     route("DELETE", "/workspaces/:id/apikeys/:kid") {
       withWorkspace { ws =>

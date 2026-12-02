@@ -48,8 +48,9 @@ and changed, from the backoffice too.
   options callers may set and the topics they may name.
 - **Brokers**: connect Kafka, RabbitMQ, Pulsar, Redis, MQTT or ActiveMQ Artemis (the main settings, or every
   one of them as json; **Full form** opens the backoffice), see their state and traffic, the lag of a group.
-- **API Keys**: create, disable, reset, delete; scopes per channel and operation, quotas, expiry. The secret
-  is shown once.
+- **API Keys**: create, disable, reset, delete; scopes per channel and operation, quotas, expiry. Callers
+  send the bearer of a key (`Authorization: Bearer otoapk_…`): it is shown masked, revealed on demand (every
+  reveal is audited), copied or replaced by a new one. The client secret is never shown.
 - **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried.
 - **Settings**: name, slug, keys required or not, browser origin (CORS), ip addresses, deletion.
 

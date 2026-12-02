@@ -35,8 +35,8 @@ class StudioApiSuite extends BrokerSuite {
     Gateway.instance.env.proxyState.route(s"route_events_studio_$wsId").get
   }
 
-  def basic(id: String, secret: String): (String, String) =
-    "Authorization" -> s"Basic ${java.util.Base64.getEncoder.encodeToString(s"$id:$secret".getBytes("UTF-8"))}"
+  /** what a caller sends: the bearer of a key */
+  def bearer(key: JsValue): (String, String) = "Authorization" -> s"Bearer ${(key \ "bearer").as[String]}"
 
   def newWorkspace(): JsValue = ok(call("POST", "/workspaces", Json.obj("name" -> "Shop events", "slug" -> uniq("shop"), "description" -> "orders")), 201)
 
@@ -74,7 +74,9 @@ class StudioApiSuite extends BrokerSuite {
     // a key that may only publish
     val key     = ok(call("POST", s"/workspaces/$id/apikeys", Json.obj("name" -> "writer", "scopes" -> Json.arr("orders:publish"))), 201)
     assertEquals((key \ "scopes").as[Seq[String]], Seq("orders:publish"))
-    val writer  = basic((key \ "client_id").as[String], (key \ "client_secret").as[String])
+    assert((key \ "bearer").as[String].startsWith(s"otoapk_${(key \ "client_id").as[String]}_"), key.toString)
+    assertEquals((key \ "client_secret").toOption, None)
+    val writer  = bearer(key)
     eventually("the key in the proxy state")(Gateway.instance.env.proxyState.apikey((key \ "client_id").as[String]).isDefined)
     val route   = { eventually("the channel on the route")(routeOf(id).plugins.slots.exists(_.config.raw.toString.contains(stream))); routeOf(id) }
     val (status, lines) = Gateway.post(route, "/channels/orders/events", Json.stringify(message(1, "studio")), headers = Seq(writer))
@@ -88,11 +90,18 @@ class StudioApiSuite extends BrokerSuite {
     val reader  = ok(call("POST", s"/workspaces/$id/apikeys", Json.obj("name" -> "reader")), 201)
     assertEquals((reader \ "scopes").toOption, Some(JsNull))
     eventually("the second key in the proxy state")(Gateway.instance.env.proxyState.apikey((reader \ "client_id").as[String]).isDefined)
-    val events  = await(collect(Gateway.ndjson(route, "/channels/orders/events" + opts("take" -> 1), Seq(basic((reader \ "client_id").as[String], (reader \ "client_secret").as[String]))), take = 1))
+    val events  = await(collect(Gateway.ndjson(route, "/channels/orders/events" + opts("take" -> 1), Seq(bearer(reader))), take = 1))
     assertEquals(numbers(events), Seq(1))
     // a new secret, and the old one stops working
     val reset   = ok(call("POST", s"/workspaces/$id/apikeys/${(key \ "client_id").as[String]}/_reset-secret"))
-    assertNotEquals((reset \ "client_secret").as[String], (key \ "client_secret").as[String])
+    assertNotEquals((reset \ "bearer").as[String], (key \ "bearer").as[String])
+    eventually("the old bearer refused")(await(Gateway.request(route, path = "/channels", headers = Seq(writer))).status.intValue() == 401)
+    assertEquals(await(Gateway.request(route, path = "/channels", headers = Seq(bearer(reset)))).status.intValue(), 200)
+    // the secret is never listed nor read, only revealed
+    val listed  = ok(call("GET", s"/workspaces/$id/apikeys")).as[Seq[JsValue]]
+    assert(listed.forall(k => (k \ "bearer").toOption.isEmpty && (k \ "client_secret").toOption.isEmpty), listed.toString)
+    assertEquals((ok(call("GET", s"/workspaces/$id/apikeys/${(key \ "client_id").as[String]}")) \ "bearer").toOption, None)
+    assertEquals((ok(call("GET", s"/workspaces/$id/apikeys/${(key \ "client_id").as[String]}/_reveal")) \ "bearer").as[String], (reset \ "bearer").as[String])
     // the asyncapi document and what this node saw
     assertEquals((ok(call("GET", s"/workspaces/$id/asyncapi")) \ "channels").as[JsObject].keys, Set("orders", "orders_ws"))
     assert((ok(call("GET", s"/workspaces/$id/live")) \ "channels" \ "orders" \ "published").as[Long] >= 1)

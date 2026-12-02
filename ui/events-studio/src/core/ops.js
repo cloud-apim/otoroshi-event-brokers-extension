@@ -32,7 +32,8 @@ function defineOps(ops) {
 }
 
 // `path` is relative to the workspace (`/workspaces/:ws`), its `:params` come from the input of the call. `audit`
-// marks the writes, `secretOnce` what gives a secret the only time it is shown.
+// marks the writes, `secretOnce` what gives a bearer the only time it is shown without being revealed, `reveals` the
+// read giving it on demand.
 export const ops = defineOps({
   // workspace
   'workspace.get': { access: 'workspace:read', method: 'GET', path: '' },
@@ -61,6 +62,8 @@ export const ops = defineOps({
   // api keys
   'keys.list': { access: 'config:read', method: 'GET', path: '/apikeys' },
   'keys.get': { access: 'config:read', method: 'GET', path: '/apikeys/:kid' },
+  // the bearer of a key, the only read giving it (audited)
+  'keys.reveal': { access: 'keys:manage', method: 'GET', path: '/apikeys/:kid/_reveal', audit: true, reveals: true },
   'keys.create': { access: 'keys:manage', method: 'POST', path: '/apikeys', audit: true, secretOnce: true },
   'keys.update': { access: 'keys:manage', method: 'PUT', path: '/apikeys/:kid', audit: true },
   'keys.resetSecret': { access: 'keys:manage', method: 'POST', path: '/apikeys/:kid/_reset-secret', audit: true, secretOnce: true },
