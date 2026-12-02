@@ -35,6 +35,10 @@ and changed, from the backoffice too.
 ## The pages
 
 - **Overview**: the base URL, the three steps to a working API, the numbers of the last 24 hours, a quickstart.
+- **API**: every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
+- **Activity**: published, consumed, refused, latency, open subscriptions, the busiest channels and topics,
+  over a period. Without the user analytics, the live counters of the node.
+- **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the brokers.
 - **Console**: publish an event, follow a channel live (server-sent events), peek at what it holds without
   acking anything, send a request and read its reply. The console calls the events gateway of the route,
   in process, for the signed-in user: the options and the policy of the channels apply, the scopes of the
@@ -47,10 +51,6 @@ and changed, from the backoffice too.
 - **API Keys**: create, disable, reset, delete; scopes per channel and operation, quotas, expiry. The secret
   is shown once.
 - **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried.
-- **Activity**: published, consumed, refused, latency, open subscriptions, the busiest channels and topics,
-  over a period. Without the user analytics, the live counters of the node.
-- **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the brokers.
-- **API**: every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
 - **Settings**: name, slug, keys required or not, browser origin (CORS), ip addresses, deletion.
 
 Deleting a workspace deletes its route first (nothing is served while the rest goes), then its keys,

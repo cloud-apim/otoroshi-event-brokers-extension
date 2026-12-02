@@ -9,14 +9,14 @@ import cloudApimLogo from '../assets/cloud-apim-logo.svg';
 // the pages of the workspace menu, each with the permission it needs
 export const WORKSPACE_PAGES = [
   { id: 'overview', label: 'Overview', icon: 'grid', permission: 'workspace:read' },
+  { id: 'api', label: 'API', icon: 'book', permission: 'workspace:read' },
+  { id: 'activity', label: 'Activity', icon: 'chart', permission: 'activity:read' },
+  { id: 'logs', label: 'Logs', icon: 'list', permission: 'activity:read' },
   { id: 'console', label: 'Console', icon: 'terminal', permission: 'console:read' },
   { id: 'channels', label: 'Channels', icon: 'layers', permission: 'config:read' },
   { id: 'brokers', label: 'Brokers', icon: 'database', permission: 'config:read' },
   { id: 'keys', label: 'API Keys', icon: 'key', permission: 'config:read' },
   { id: 'webhooks', label: 'Webhooks', icon: 'send', permission: 'config:read' },
-  { id: 'activity', label: 'Activity', icon: 'chart', permission: 'activity:read' },
-  { id: 'logs', label: 'Logs', icon: 'list', permission: 'activity:read' },
-  { id: 'api', label: 'API', icon: 'book', permission: 'workspace:read' },
   { id: 'settings', label: 'Settings', icon: 'settings', permission: 'config:read' },
 ];
 
@@ -70,7 +70,8 @@ export function Topbar({ theme, currentWorkspace }) {
   const user = bootstrap.user;
   const wsBase = currentWorkspace ? `/workspaces/${currentWorkspace.id}` : null;
   const nav = [
-    { label: 'Workspaces', to: '/', active: path === '/' },
+    // the overview of the workspace being worked on, the list of the workspaces otherwise
+    { label: 'Home', to: wsBase ? `${wsBase}/overview` : '/', active: path === '/' || path.endsWith('/overview') },
     wsBase && { label: 'Console', to: `${wsBase}/console`, active: path.endsWith('/console') },
     wsBase && { label: 'Activity', to: `${wsBase}/activity`, active: path.endsWith('/activity') },
   ].filter(Boolean);
