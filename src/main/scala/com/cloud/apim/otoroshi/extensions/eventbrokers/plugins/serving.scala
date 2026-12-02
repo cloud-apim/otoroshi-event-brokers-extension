@@ -47,7 +47,7 @@ object Serving {
     Right(BackendCallResponse(NgPluginHttpResponse.fromResult(result), None))
 
   /** the events of the request published: one json line per event, in order */
-  def publish(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap)(using
+  def publish(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap, channel: Option[String] = None)(using
       env: Env,
       ec: ExecutionContext,
       mat: Materializer
@@ -63,14 +63,14 @@ object Serving {
             case Right(events) =>
               // where an event says it goes is under the same rules as the options of the caller
               val allowed = events.map(_.flatMap(o => CallOptions.check(config, o.routing).toLeft(o)))
-              val results = PluginUtils.publishAll(lease.client, allowed, opts, Some(route.id)).map(result => s"${result.stringify}\n".byteString)
+              val results = PluginUtils.publishAll(lease.client, allowed, opts, TrafficScope(Some(route.id), channel)).map(result => s"${result.stringify}\n".byteString)
               answer(Results.Ok.chunked(lease.releasing(results)).as("application/x-ndjson"))
           }
         }
       }
 
   /** the events of the subscription, one json line each (or their data, raw) */
-  def consume(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap)(using
+  def consume(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap, channel: Option[String] = None)(using
       env: Env,
       ec: ExecutionContext
   ): Answer =
@@ -82,7 +82,7 @@ object Serving {
             lease.release()
             Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
-            PluginUtils.subscribe(lease.client, opts, route = Some(route.id)).map {
+            PluginUtils.subscribe(lease.client, opts, scope = TrafficScope(Some(route.id), channel)).map {
               case Left(error)   =>
                 lease.release()
                 Left(error)
@@ -100,7 +100,7 @@ object Serving {
     }
 
   /** the events of the subscription as server-sent events, resumed from `Last-Event-ID` where the broker replays */
-  def stream(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap)(using
+  def stream(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap, channel: Option[String] = None)(using
       env: Env,
       ec: ExecutionContext
   ): Answer =
@@ -116,7 +116,7 @@ object Serving {
             lease.release()
             Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
-            PluginUtils.subscribe(lease.client, opts, SseIds.resume(kind, lastEventId), Some(route.id)).map {
+            PluginUtils.subscribe(lease.client, opts, SseIds.resume(kind, lastEventId), TrafficScope(Some(route.id), channel)).map {
               case Left(error)   =>
                 lease.release()
                 Left(error)
@@ -158,7 +158,7 @@ object Serving {
    * `reply_options` (json: how to read them, `{"topic": <reply_to>}` by default), `timeout` (millis, 10000).
    * A reply may say its http status in a `status` extension.
    */
-  def requestReply(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap)(using
+  def requestReply(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, attrs: TypedMap, channel: Option[String] = None)(using
       env: Env,
       ec: ExecutionContext,
       mat: Materializer
@@ -200,7 +200,7 @@ object Serving {
                     // a broker that replays reads the replies from before they could be read
                     val ready         = if (ReplyListener.fromDate(lease.client)) Future.unit else listener.whenReady(timeout)
                     val published     = ready.flatMap { _ =>
-                      lease.releasing(PluginUtils.publishAll(lease.client, Source.single(Right(Outgoing(event, routing))), opts, Some(route.id)).runWith(Sink.head))
+                      lease.releasing(PluginUtils.publishAll(lease.client, Source.single(Right(Outgoing(event, routing))), opts, TrafficScope(Some(route.id), channel)).runWith(Sink.head))
                     }
                     published
                       .flatMap { result =>
@@ -228,7 +228,7 @@ object Serving {
    * A websocket: what the client sends is published with `in`, what the subscription of `out` delivers
    * is sent to the client. A side without a configuration is not used.
    */
-  def websocket(in: Option[EventBrokerPluginConfig], out: Option[EventBrokerPluginConfig], request: RequestHeader, route: NgRoute, attrs: TypedMap)(using
+  def websocket(in: Option[EventBrokerPluginConfig], out: Option[EventBrokerPluginConfig], request: RequestHeader, route: NgRoute, attrs: TypedMap, channel: Option[String] = None)(using
       env: Env,
       ec: ExecutionContext
   ): Future[Either[NgProxyEngineError, Flow[Message, Message, ?]]] =
@@ -271,7 +271,7 @@ object Serving {
                   releaseAll()
                   PluginUtils.badRequest(error).leftf
                 case (Right(optsIn), Right(optsOut)) =>
-                  session(route, in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll())
+                  session(route, TrafficScope(Some(route.id), channel), in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll())
               }
             }
         }
@@ -297,6 +297,7 @@ object Serving {
 
   private def session(
       route: NgRoute,
+      scope: TrafficScope,
       in: EventBrokerPluginConfig,
       leaseIn: Option[ClientLease],
       leaseOut: Option[ClientLease],
@@ -321,7 +322,7 @@ object Serving {
           case Left(error)   => Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
             val kind = lease.client.config.kind
-            PluginUtils.subscribe(lease.client, optsOut, route = Some(route.id)).map(_.map { received =>
+            PluginUtils.subscribe(lease.client, optsOut, scope = scope).map(_.map { received =>
               val frames =
                 if (clientAcks)
                   received.mapAsync(1) { r =>
@@ -355,9 +356,11 @@ object Serving {
                       case None        => Future.unit
                       case Some(lease) =>
                         val brokerMessage = CloudEventBindings.toMessage(outgoing.event, lease.client.config.kind, outgoing.routing, lease.client.capabilities.headers)
-                        lease.client
-                          .publish(Seq(brokerMessage), optsIn)
-                          .recover { case NonFatal(e) => Seq(PublishResult.failed(e)) }
+                        val published     = Future.fromTry(Try(lease.client.publish(Seq(brokerMessage), optsIn))).flatten.recover { case NonFatal(e) => Seq(PublishResult.failed(e)) }
+                        Traffic
+                          .of(env)
+                          .map(_.publishing(lease.client, scope, TrafficScope.topicOf(optsIn), brokerMessage.data.size.toLong)(published))
+                          .getOrElse(published)
                           .flatMap(r => reply(results, publishResults, r.headOption.map(_.json).getOrElse(Json.obj()) ++ Json.obj("id" -> outgoing.event.id)))
                     }
                 }

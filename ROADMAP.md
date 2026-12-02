@@ -106,8 +106,9 @@ one pull request at the end:
   consume, ndjson or server-sent events, `/ws`, `/request`, `/asyncapi.json`), api key scopes per channel
   and operation (`event_brokers_scopes`); one class is both the http and the websocket plugin. What the
   plugins serve moved to `Serving`, shared by the gateway and the single-connection plugins
-- [ ] Traffic by channel and topic, `EventBrokerTrafficReport` sent by each node, the
-  `cloud-apim.event-brokers-traffic` projection, the `cloudapim_events_*` queries, a seeded dashboard
+- [x] Traffic by channel and topic, `EventBrokerTrafficReport` sent by each node, the
+  `cloud-apim.event-brokers-traffic` and `cloud-apim.event-brokers-connections` projections, the
+  `cloudapim_events_*` queries, a seeded dashboard; what a websocket publishes is counted too
 - [ ] Studio shell: html page, assets, bootstrap, settings in the danger zone, theme, build (`mise.toml`,
   assembly refused without the front, CI and release), entry in the backoffice; workspaces created,
   updated and deleted through the studio admin api, operations registry (`core/ops.js`)

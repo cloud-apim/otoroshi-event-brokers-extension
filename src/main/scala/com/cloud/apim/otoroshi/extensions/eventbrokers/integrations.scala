@@ -56,7 +56,7 @@ object Integrations {
           else {
             val messages = events.map(e => BrokerMessage(key = e.extension("partitionkey").map(ByteString(_)), data = e.data.getOrElse(ByteString.empty)))
             val batch    = Future.fromTry(Try(lease.client.publish(messages, options))).flatten
-            Traffic.of(env).map(_.publishing(lease.client, None)(batch)).getOrElse(batch).map(_.zip(events).map((r, e) => r.json ++ Json.obj("id" -> e.id)))
+            Traffic.of(env).map(_.publishing(lease.client, TrafficScope.none)(batch)).getOrElse(batch).map(_.zip(events).map((r, e) => r.json ++ Json.obj("id" -> e.id)))
           }
         lease.releasing(published).map(Right(_)).recover { case NonFatal(e) => Left(ConnectionManager.describe(e)) }
     }

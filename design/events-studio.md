@@ -109,8 +109,9 @@ What is added:
   totals, over time, by channel / topic / connection, failure rate, publish latency, open subscribers over
   time, consumed against published; and the recent calls and errors of a route from the gateway table
 - a seeded user dashboard, "Event Brokers - Overview", so the backoffice gets them too
-- connection outages: `EventBrokerConnectionUnavailableAlert` already lands in the core alerts table, the
-  studio reads it for the connections of the workspace
+- connection outages: the core alerts table only keeps the alerts of the analytics rules, so the changes of
+  state of the connections (`EventBrokerConnectionEvent`) get a projection of their own,
+  `cloud-apim.event-brokers-connections`
 
 Without the user analytics exporter, the pages show the live counters of the node (status api) and say
 that history needs it. Consumer lag stays live (`_lag`: Kafka and Redis streams).

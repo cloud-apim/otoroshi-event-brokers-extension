@@ -10,6 +10,7 @@ description: Events, alerts, traffic counters, the lag of the groups, and metric
 | Event | `@type` / `alert` | Sent when |
 |---|---|---|
 | `EventBrokerConnectionEvent` | `EventBrokerConnectionEvent` | a connection changes state on a node |
+| `EventBrokerTrafficReport` | `EventBrokerTrafficReport` | every `traffic.report-interval`, what moved on a node (see below) |
 | `EventBrokerConnectionUnavailableAlert` | `AlertEvent` / `EventBrokerConnectionUnavailable` | a connection cannot connect, or loses its broker |
 | `EventBrokerWebhookDeliveryFailedAlert` | `AlertEvent` / `EventBrokerWebhookDeliveryFailed` | a webhook gives an event up, and no dead letters took it |
 
@@ -35,6 +36,41 @@ curl http://otoroshi-api.oto.tools:8080/api/extensions/cloud-apim/event-brokers/
 
 `subscriptions` are the ones open now; `publish_ms` is how long the broker took to take a batch of
 events. Webhooks, the exporter, the workflow functions and request reply count on their connection.
+`channels` holds the channels of the [events gateways](../routes/events-gateway.md), as
+`<route id>/<channel>`.
+
+## History and dashboards
+
+Every `traffic.report-interval` (30 seconds), each node sends an `EventBrokerTrafficReport` for every
+route, channel, connection and topic that moved: what was published, refused, consumed and acked,
+the bytes, how long the broker took, the subscriptions opened and open ([reference](../reference/events.md#eventbrokertrafficreport)).
+
+With Otoroshi's user analytics (an analytics exporter to PostgreSQL), the extension keeps them, and
+the changes of state of the connections, in two tables of its own:
+
+| Projection | Table | Keeps |
+|---|---|---|
+| `cloud-apim.event-brokers-traffic` | `<prefix>_cloudapim_event_brokers_traffic` | the traffic reports, one row each |
+| `cloud-apim.event-brokers-connections` | `<prefix>_cloudapim_event_brokers_connections` | the changes of state of the connections, one row each |
+
+Its queries (`cloudapim_events_*`) show up in the widget wizard of the dashboards and can be alerted on.
+They take the filters of every query (period, route, tenant, ...) and parameters of their own:
+`channel`, `topic`, `connection`, `broker`, `connection_ids` and `route_ids`.
+
+| Queries | |
+|---|---|
+| `cloudapim_events_published_total`, `_consumed_total`, `_acked_total`, `_publish_failed_total`, `_bytes_in_total`, `_bytes_out_total`, `_subscriptions_opened_total` | sums over the period |
+| `cloudapim_events_publish_failure_rate`, `_publish_latency_avg`, `_publish_latency_max`, `_channels_active` | ratios and figures |
+| `cloudapim_events_traffic_over_time`, `_published_over_time`, `_consumed_over_time`, `_failures_over_time`, `_bytes_over_time`, `_publish_latency_over_time` | over time |
+| `cloudapim_events_subscribers_over_time` | the subscriptions open, over time |
+| `cloudapim_events_by_channel_over_time`, `_by_topic_over_time` | the busiest channels and topics, over time |
+| `cloudapim_events_top_channels`, `_top_topics`, `_top_routes`, `_by_connection`, `_by_broker`, `_by_node`, `_channels_table`, `_topics_table` | rankings |
+| `cloudapim_events_connection_outages_total`, `_connection_outages_over_time`, `_outages_by_connection`, `_connection_changes` | the outages of the connections |
+| `cloudapim_events_recent_calls`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events |
+
+Once an analytics exporter is active, the **Event Brokers - Overview** dashboard is installed: an
+ordinary user dashboard, free to change (a version nobody changed follows the newer versions of the
+extension).
 
 ## How far behind a group is
 
@@ -63,4 +99,5 @@ When Otoroshi's metrics are enabled (its Prometheus export included):
 | `cloud-apim.event-brokers.connections.<id>.published`, `.publish_failed`, `.consumed`, `.acked` | the traffic of a connection |
 | `cloud-apim.event-brokers.connections.<id>.publish` (timer), `.subscriptions` (gauge) | how long publishing takes, what is open |
 | `cloud-apim.event-brokers.routes.<id>.*` | the same, for a route |
+| `cloud-apim.event-brokers.routes.<id>.channels.<channel>.*` | the same, for a channel of an events gateway |
 | `cloud-apim.event-brokers.webhooks.<id>.delivered`, `.retried`, `.failed`, `.dead_lettered` | the deliveries of a webhook |

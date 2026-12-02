@@ -2,20 +2,23 @@ package otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers
 
 import org.apache.pekko.stream.scaladsl.StreamConverters
 import org.apache.pekko.util.ByteString
-import com.cloud.apim.otoroshi.extensions.eventbrokers.{ConnectionManager, ConnectionManagerSettings, ConnectionTryout, EventBrokersWorkflows, ReplyListeners, Traffic, WebhookLocks, WebhookManager, WebhookManagerSettings}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.{ConnectionManager, ConnectionManagerSettings, ConnectionTryout, EventBrokerTrafficReport, EventBrokersWorkflows, ReplyListeners, Traffic, WebhookLocks, WebhookManager, WebhookManagerSettings}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.{DashboardSeeding, EventBrokersConnectionsProjection, EventBrokersDashboards, EventBrokersQueries, EventBrokersTrafficProjection}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.entities._
 import otoroshi.env.Env
 import otoroshi.models._
 import otoroshi.next.extensions._
 import otoroshi.utils.cache.types.UnboundedTrieMap
 import otoroshi.utils.syntax.implicits._
+import org.apache.pekko.actor.Cancellable
 import org.apache.pekko.stream.Materializer
 import play.api.Logger
 import play.api.libs.json.{JsArray, JsObject, Json}
 import play.api.mvc.{RequestHeader, Results}
 
 import scala.concurrent.{ExecutionContext, Future}
-import scala.concurrent.duration.DurationInt
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 class EventBrokersExtensionDatastores(env: Env, extensionId: AdminExtensionId) {
   val eventBrokerConnectionDatastore: EventBrokerConnectionDatastore = new KvEventBrokerConnectionDatastore(extensionId, env.datastores.redis, env)
@@ -66,7 +69,24 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
   }
 
   /** what goes through the connections and the routes of this node */
-  lazy val traffic: Traffic = new Traffic(env)
+  lazy val traffic: Traffic = new Traffic(env, configuration.getOptional[Int]("traffic.max-topics").filter(_ > 0).getOrElse(50))
+
+  /** how often the traffic of this node is reported to the analytics: 0 for never */
+  private lazy val trafficReportInterval: FiniteDuration =
+    configuration.getOptional[FiniteDuration]("traffic.report-interval").getOrElse(30.seconds)
+
+  private val trafficReporting = new AtomicReference[Option[Cancellable]](None)
+  private val lastTrafficReport = new AtomicLong(System.currentTimeMillis())
+
+  /** what moved since the last report, one event per route, channel, connection and topic */
+  def reportTraffic(): Unit = {
+    given Env = env
+    val now   = System.currentTimeMillis()
+    val from  = lastTrafficReport.getAndSet(now)
+    traffic.reports.drain().foreach { (key, delta) =>
+      EventBrokerTrafficReport(key, delta, key.route.flatMap(env.proxyState.route), states.connection(key.connection), from, now, env).toAnalytics()
+    }
+  }
 
   /** the replies this node waits for, for the request reply plugin */
   lazy val replies: ReplyListeners = new ReplyListeners(env, connections)
@@ -75,9 +95,21 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
     logger.info("the 'Event Brokers Extension' is enabled !")
     connections.start()
     EventBrokersWorkflows.register()
+    if (trafficReportInterval.toMillis > 0) {
+      given ExecutionContext = env.otoroshiExecutionContext
+      lastTrafficReport.set(System.currentTimeMillis())
+      trafficReporting.set(Some(env.otoroshiScheduler.scheduleAtFixedRate(trafficReportInterval, trafficReportInterval)(() => {
+        try reportTraffic()
+        catch { case e: Throwable => logger.warn(s"could not report the traffic: ${e.getMessage}") }
+      })))
+    }
   }
 
   override def stop(): Unit = {
+    trafficReporting.getAndSet(None).foreach { reporting =>
+      reporting.cancel()
+      scala.util.Try(reportTraffic())
+    }
     replies.stop()
     webhooks.stop()
     connections.stop()
@@ -347,9 +379,17 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
       states.updateWebhooks(webhooks)
       this.connections.sync(connections)
       this.webhooks.sync(webhooks)
+      DashboardSeeding.seedIfMissing(EventBrokersDashboards.all)
       ()
     }
   }
+
+  override def analyticsQueries(): Seq[otoroshi.next.analytics.queries.AnalyticsQuery] = EventBrokersQueries.all
+
+  // without them, the traffic reports and the connection events reach the exporters, never a table the
+  // queries read
+  override def analyticsProjections(): Seq[otoroshi.next.analytics.exporter.AnalyticsProjection] =
+    Seq(EventBrokersTrafficProjection, EventBrokersConnectionsProjection)
 
   override def entities(): Seq[AdminExtensionEntity[EntityLocationSupport]] = {
     Seq(

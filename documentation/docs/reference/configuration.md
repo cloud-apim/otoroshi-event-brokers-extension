@@ -22,6 +22,8 @@ Under `otoroshi.admin-extensions.configurations.cloud-apim_extensions_eventbroke
 | `webhooks.redis.uri` | none | `CLOUD_APIM_EXTENSIONS_EVENT_BROKERS_WEBHOOKS_REDIS_URI` | the redis the nodes of a cluster share: required in a cluster |
 | `webhooks.lock-ttl` | `15s` | `CLOUD_APIM_EXTENSIONS_EVENT_BROKERS_WEBHOOKS_LOCK_TTL` | how long a node keeps a webhook without renewing it |
 | `webhooks.node-kinds` | `["leader", "worker"]` | | the kinds of nodes that deliver webhooks, in a cluster |
+| `traffic.report-interval` | `30s` | `CLOUD_APIM_EXTENSIONS_EVENT_BROKERS_TRAFFIC_REPORT_INTERVAL` | how often a node reports its traffic to the analytics ([Observability](../operations/observability.md#history-and-dashboards)); `0` for never |
+| `traffic.max-topics` | `50` | `CLOUD_APIM_EXTENSIONS_EVENT_BROKERS_TRAFFIC_MAX_TOPICS` | past this many topics for a route, a channel and a connection in a report, the others are counted under `*` |
 
 ```hocon
 otoroshi.admin-extensions.configurations.cloud-apim_extensions_eventbrokers {

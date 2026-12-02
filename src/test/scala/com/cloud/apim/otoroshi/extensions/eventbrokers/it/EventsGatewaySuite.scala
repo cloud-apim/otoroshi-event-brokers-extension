@@ -9,6 +9,7 @@ import otoroshi.next.models.{NgPluginInstance, NgPluginInstanceConfig, NgRoute}
 import otoroshi.next.plugins.{ApikeyCalls, NgApikeyCallsConfig}
 import otoroshi.next.plugins.api.NgPluginHelper
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.*
+import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.{EventBrokersConnectionsProjection, EventBrokersTrafficProjection}
 import play.api.libs.json.*
 
 import scala.concurrent.duration.*
@@ -182,6 +183,8 @@ class EventsGatewaySuite extends BrokerSuite {
       assertEquals(numbers(events), Seq(3))
       // publishing only: nothing comes back on the socket
       assertEquals(writer.next(1.second), None)
+      // and what a websocket publishes is counted, for its channel
+      eventually("the websocket publish counted")((Gateway.extension.traffic.json \ "channels" \ s"${route.id}/chat" \ "published").asOpt[Long].exists(_ >= 1))
     } finally writer.close()
     assertEquals(websocketStatus(route, "/channels/feed/ws?mode=publish"), 405)
     assertEquals(websocketStatus(route, "/channels/feed/ws?mode=sideways"), 400)
@@ -212,6 +215,28 @@ class EventsGatewaySuite extends BrokerSuite {
     assertEquals(status, 200, body.toString)
     assertEquals(body.head \ "echo", JsDefined(message(5, "rr")))
     assertEquals(await(responder).size, 1)
+  }
+
+  test("each node reports the traffic of the channels to the analytics, and the projections read the reports") {
+    val run   = uniq("run")
+    val route = gateway(Seq(channel("orders", log())))
+    publish(route, "orders", 0, run)
+    publish(route, "orders", 1, run)
+    await(collect(Gateway.ndjson(route, "/channels/orders/events" + opts("take" -> 2)), take = 2))
+    def reports = Gateway.events.toArray.toSeq.collect { case e: JsObject if (e \ "@type").asOpt[String].contains("EventBrokerTrafficReport") && (e \ "route" \ "id").asOpt[String].contains(route.id) => e }
+    eventually("the reports of the route")(reports.map(r => (r \ "published").as[Long]).sum >= 2 && reports.map(r => (r \ "consumed").as[Long]).sum >= 2)
+    val report = reports.find(r => (r \ "published").as[Long] > 0).get
+    assertEquals((report \ "channel").asOpt[String], Some("orders"))
+    assertEquals((report \ "connection" \ "id").asOpt[String], Some(streams))
+    assertEquals((report \ "connection" \ "broker").asOpt[String], Some("redis"))
+    assertEquals((report \ "route" \ "name").asOpt[String], Some(route.name))
+    assert((report \ "topic").asOpt[String].exists(_.startsWith("stream-")), report.toString)
+    assert(EventBrokersTrafficProjection.accepts(report))
+    assertEquals(EventBrokersTrafficProjection.toTuple(EventBrokersTrafficProjection.strip(report)).getValue(5), route.id)
+    // the changes of state of the connections too
+    val changes = Gateway.eventsOf(streams).collect { case e: JsObject if EventBrokersConnectionsProjection.accepts(e) => e }
+    assert(changes.nonEmpty)
+    assertEquals(EventBrokersConnectionsProjection.toTuple(EventBrokersConnectionsProjection.strip(changes.head)).getValue(3), "default")
   }
 
   test("the AsyncAPI document of the channels") {

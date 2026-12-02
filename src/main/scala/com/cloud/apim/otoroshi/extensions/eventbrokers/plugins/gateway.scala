@@ -121,12 +121,12 @@ class EventsGateway extends NgBackendCall with NgWebsocketBackendPlugin {
         serve(name) { channel =>
           method match {
             case "POST" =>
-              guarded(channel, ChannelOperation.Publish, eventsMethods(channel))(Serving.publish(channel.binding, ctx.request, ctx.route, ctx.attrs))
+              guarded(channel, ChannelOperation.Publish, eventsMethods(channel))(Serving.publish(channel.binding, ctx.request, ctx.route, ctx.attrs, Some(channel.name)))
             case "GET"  =>
               guarded(channel, ChannelOperation.Subscribe, eventsMethods(channel)) {
                 val sse = ctx.request.headers.exists((k, v) => k.equalsIgnoreCase("accept") && v.toLowerCase.contains("text/event-stream"))
-                if (sse) Serving.stream(channel.binding, ctx.request, ctx.route, ctx.attrs)
-                else Serving.consume(channel.binding, ctx.request, ctx.route, ctx.attrs)
+                if (sse) Serving.stream(channel.binding, ctx.request, ctx.route, ctx.attrs, Some(channel.name))
+                else Serving.consume(channel.binding, ctx.request, ctx.route, ctx.attrs, Some(channel.name))
               }
             case _      => failure(405, "method_not_allowed", s"$method is not served here", "Allow" -> eventsMethods(channel)).leftf
           }
@@ -134,7 +134,7 @@ class EventsGateway extends NgBackendCall with NgWebsocketBackendPlugin {
       case GatewayEndpoint.Request(name)                      =>
         serve(name) { channel =>
           if (method != "POST") failure(405, "method_not_allowed", s"$method is not served here", "Allow" -> "POST").leftf
-          else guarded(channel, ChannelOperation.Request, "")(Serving.requestReply(channel.binding, ctx.request, ctx.route, ctx.attrs))
+          else guarded(channel, ChannelOperation.Request, "")(Serving.requestReply(channel.binding, ctx.request, ctx.route, ctx.attrs, Some(channel.name)))
         }
       case GatewayEndpoint.Websocket(name)                    =>
         serve(name)(_ => failure(426, "upgrade_required", "a websocket is opened here", "Upgrade" -> "websocket", "Connection" -> "Upgrade").leftf)
@@ -168,7 +168,8 @@ class EventsGateway extends NgBackendCall with NgWebsocketBackendPlugin {
                   out = Option.when(ops.contains(ChannelOperation.Subscribe))(channel.binding),
                   ctx.request,
                   ctx.route,
-                  ctx.attrs
+                  ctx.attrs,
+                  Some(channel.name)
                 )
             }
         }

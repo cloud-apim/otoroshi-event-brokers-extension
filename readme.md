@@ -49,7 +49,7 @@ Then follow the [quickstart](https://cloud-apim.github.io/otoroshi-event-brokers
 
 | Suites                                   | What they run against                                        | Needs   |
 |------------------------------------------|--------------------------------------------------------------|---------|
-| `CloudEventSuite`, `PluginConfigSuite`, `GatewaySuite`, `ConnectionManagerSettingsSuite`, `SettingsSuite`, `KafkaPropertiesSuite` | the code alone | nothing |
+| `CloudEventSuite`, `PluginConfigSuite`, `GatewaySuite`, `TrafficReportsSuite`, `ConnectionManagerSettingsSuite`, `SettingsSuite`, `KafkaPropertiesSuite` | the code alone | nothing |
 | `it.ConnectionManagerSuite`              | the connection lifecycle over fake brokers, on the env of an Otoroshi in the test jvm | nothing |
 | `it.ConnectionsApiSuite`                 | what the admin api accepts as connections, on an Otoroshi in the test jvm | nothing |
 | `it.PolicySuite`                         | what a caller may ask under the configuration of its plugin, against Kafka | docker  |
@@ -59,6 +59,7 @@ Then follow the [quickstart](https://cloud-apim.github.io/otoroshi-event-brokers
 | `it.AuthSuite`                           | authentication against every broker: Kafka SASL SCRAM and PLAIN, Pulsar tokens, Redis ACL users, MQTT and RabbitMQ passwords | docker  |
 | `it.WebhookSuite`                        | webhooks against an HTTP endpoint in the test jvm: modes, signature, retries, dead letters, alerts, two nodes sharing their locks in Redis | docker  |
 | `it.TryoutSuite`, `it.IntegrationsSuite` | the publish and peek admin routes, the data exporter, the workflow functions, request reply | docker  |
+| `it.EventBrokersQueriesSuite`            | every analytics query of the extension against a real PostgreSQL, under every filter | docker  |
 | `it.EventsGatewaySuite`                  | the channels of an events gateway route over Redis streams and Kafka: every endpoint, websockets, api key scopes, AsyncAPI | docker  |
 | `it.ObservabilitySuite`                  | the traffic counters of the connections and the routes, the metrics, the lag of Kafka and Redis streams groups | docker  |
 | `it.MqttReconnectSuite`                  | the mqtt client alone, against a mosquitto restarted on the same port | docker  |

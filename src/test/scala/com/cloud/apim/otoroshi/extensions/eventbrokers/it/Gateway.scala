@@ -79,6 +79,8 @@ object Gateway {
         |    retire-grace-period = 2s
         |  }
         |  webhooks.lock-ttl = 3s
+        |  # the suites read the reports of the traffic
+        |  traffic.report-interval = 1s
         |}
         |""".stripMargin)
       .resolve()
