@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useWorkspace } from '../App';
-import { AreaChart, Legend } from '../components/charts';
+import { AreaChart } from '../components/charts';
 import { ErrorAlert, Loading, PageHeader, Select, useAsync } from '../components/ui';
 import { backend } from '../lib/backend';
 import { itemsOf, NoExporterError, PERIODS, runQuery, scalarOf, seriesOf } from '../lib/analytics';
@@ -187,7 +187,6 @@ export function ActivityPage() {
                 <div key={c.id} className="card">
                   <h2>{c.title}</h2>
                   <AreaChart series={series} bucket={d.charts[idx] && d.charts[idx].data && d.charts[idx].data.bucket} stacked={c.stacked} format={c.format} />
-                  {series.length > 1 && <Legend series={series} />}
                 </div>
               );
             })}

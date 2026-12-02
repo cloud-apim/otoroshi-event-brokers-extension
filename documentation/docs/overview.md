@@ -40,6 +40,8 @@ flowchart LR
   HTTP, SSE and websocket consumers, request reply. The route fixes what its callers may ask. The
   [events gateway](./routes/events-gateway.md) serves several channels on one route, each bound to a
   connection, with api keys narrowed to some of them.
+- **[Events Studio](./features/events-studio.md)** puts it all together by workspace: an event API ready
+  to use, its brokers, channels, keys and webhooks, a console to try it, its activity.
 - **Every event is a [CloudEvent](./cloudevents.md)**, with the protocol binding of each broker.
 - **Webhooks** ([Webhooks](./features/webhooks.md)) push the events of a connection to HTTP
   endpoints, retried and dead-lettered.

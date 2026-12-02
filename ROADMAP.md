@@ -109,13 +109,16 @@ one pull request at the end:
 - [x] Traffic by channel and topic, `EventBrokerTrafficReport` sent by each node, the
   `cloud-apim.event-brokers-traffic` and `cloud-apim.event-brokers-connections` projections, the
   `cloudapim_events_*` queries, a seeded dashboard; what a websocket publishes is counted too
-- [ ] Studio shell: html page, assets, bootstrap, settings in the danger zone, theme, build (`mise.toml`,
+- [x] Studio shell: html page, assets, bootstrap, settings in the danger zone, theme, build (`mise.toml`,
   assembly refused without the front, CI and release), entry in the backoffice; workspaces created,
   updated and deleted through the studio admin api, operations registry (`core/ops.js`)
-- [ ] Brokers (owned and shared), channels, keys: api and pages; overview with its quickstart; console
+- [x] Brokers (owned and shared), channels, keys: api and pages; overview with its quickstart; console
   (publish, live tail, peek, request reply)
-- [ ] Activity, logs, API page (snippets, AsyncAPI), webhooks, settings
-- [ ] Documentation of the studio and of the plugin, front checked in a real backoffice
+- [x] Activity, logs, API page (snippets, AsyncAPI), webhooks, settings
+- [x] Documentation of the studio and of the plugin
+- [x] Checked in a real backoffice (a dev Otoroshi with an analytics exporter): a workspace, a broker, a
+  channel, the console (publish, live, peek), a key and its scopes, the activity read from the projections,
+  then the same calls on the base URL of the workspace
 
 ## Housekeeping
 

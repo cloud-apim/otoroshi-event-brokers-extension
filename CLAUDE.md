@@ -14,6 +14,9 @@ the integration tests.
 
 ## Build Commands
 
+The front of Events Studio (`ui/events-studio`, node 24) is built before the assembly: `mise run assembly`,
+or `npm install && npm run build` there, then `sbt assembly`.
+
 ```bash
 sbt compile
 sbt test                                   # unit + integration suites (sequential)
@@ -44,8 +47,8 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   `PulsarSettings`, `RedisSettings`, `MqttSettings`, `ArtemisSettings`), read with `Fields`: snake_case, every error
   collected with its path, unknown fields refused, format checks skipped for `${vault://...}` values.
   `BrokerSettings.template(kind)` is what `_template?broker=` and the backoffice form start from. A new
-  setting goes in the case class, its `read`, its `json`, the form (`EventBrokerConnectionsPage.js`)
-  and `SettingsSuite`
+  setting goes in the case class, its `read`, its `json`, the form (`EventBrokerConnectionsPage.js`),
+  `SettingsSuite`, and `ui/events-studio/src/lib/brokers.js` when it deserves a field of its own there
 - **manager.scala** - `ConnectionManager`, owned by the extension and fed by `syncStates`: one
   `ConnectionSlot` per connection, holding the `ConnectionHandle` serving requests and, while new
   settings connect, the next one (make before break). A handle connects in the background with backoff,
@@ -118,6 +121,18 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   (options to `SubscriptionSpec`), `subscribe`, `handOver` and `publishAll` (batches of 100 / 10 ms).
   serving.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
   Test routes allow every option (`Gateway.everythingAllowed`); `PolicySuite` tests the policy
+- **studio/** - Events Studio: `EventsStudio` (studio.scala: the page, its assets, the bootstrap, the
+  settings of the danger zone, the console, which calls the `EventsGateway` of a workspace route in process
+  for the backoffice user) and `EventsStudioApi` (api.scala, on base.scala: the admin api of the studio,
+  `/api/extensions/cloud-apim/extensions/event-brokers/studio`, its only writer; every entity read and
+  written with the rights of the caller, through the resource access of the admin api). A workspace is a
+  team and a route tagged `events_studio_workspace`; what it owns carries the same metadata; nothing else
+  is stored
+- **ui/events-studio/** - the front of the studio (React 19, plain css, no ui library, the same base as AI
+  Studio), built by vite into `src/main/resources/cloudapim/extensions/event-brokers/studio`, not committed:
+  `sbt assembly` refuses to run without it (`mise run studio:build`). `src/core/ops.js` lists the operations
+  with the permission each needs; `npm test` checks them against the routes of api.scala. A route added to
+  the studio api gets its operation there
 - **src/main/resources/cloudapim/extensions/event-brokers/** - backoffice page (plain JS, no build) and icon
 
 Source paths don't always match packages: the extension entry point and the plugins are declared in

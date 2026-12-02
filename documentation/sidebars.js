@@ -32,7 +32,7 @@ const sidebars = {
       type: 'category',
       label: 'Features',
       collapsed: false,
-      items: ['features/webhooks', 'features/try-a-connection', 'features/data-exporter', 'features/workflows'],
+      items: ['features/events-studio', 'features/webhooks', 'features/try-a-connection', 'features/data-exporter', 'features/workflows'],
     },
     {
       type: 'category',
