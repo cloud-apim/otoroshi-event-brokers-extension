@@ -162,6 +162,9 @@ object EventBrokersQueries {
     q("cloudapim_events_top_routes", "Busiest routes", "Routes by events published and consumed", AnalyticsShape.TopN, "bar", trafficParams :+ TopNParam)(ctx =>
       Sql.topN(traffic(ctx), "route_id", Moved, trafficExtra("route_id IS NOT NULL"), labelField = Some("route_name"))(ctx)
     ),
+    q("cloudapim_events_top_apikeys", "Busiest api keys", "The consumers of the event apis: their api keys, by events published and consumed", AnalyticsShape.TopN, "bar", trafficParams :+ TopNParam)(ctx =>
+      Sql.topN(traffic(ctx), "apikey_id", Moved, trafficExtra("apikey_id IS NOT NULL"), labelField = Some("apikey_name"))(ctx)
+    ),
     q("cloudapim_events_by_connection", "Events by connection", "Published and consumed, by connection", AnalyticsShape.Pie, "donut", trafficParams)(ctx =>
       Sql.pie(traffic(ctx), "COALESCE(connection_name, connection_id)", "Events by connection", Moved, trafficExtra())(ctx)
     ),

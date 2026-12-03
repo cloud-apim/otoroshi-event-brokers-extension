@@ -43,6 +43,10 @@ object Serving {
         }
     }
 
+  /** where the traffic of a call is counted: its route, its channel, the api key of its caller */
+  private def scopeOf(route: NgRoute, channel: Option[String], attrs: TypedMap): TrafficScope =
+    TrafficScope(Some(route.id), channel, attrs.get(otoroshi.plugins.Keys.ApiKeyKey).map(_.clientId))
+
   private def answer(result: play.api.mvc.Result): Either[NgProxyEngineError, BackendCallResponse] =
     Right(BackendCallResponse(NgPluginHttpResponse.fromResult(result), None))
 
@@ -63,7 +67,7 @@ object Serving {
             case Right(events) =>
               // where an event says it goes is under the same rules as the options of the caller
               val allowed = events.map(_.flatMap(o => CallOptions.check(config, o.routing).toLeft(o)))
-              val results = PluginUtils.publishAll(lease.client, allowed, opts, TrafficScope(Some(route.id), channel)).map(result => s"${result.stringify}\n".byteString)
+              val results = PluginUtils.publishAll(lease.client, allowed, opts, scopeOf(route, channel, attrs)).map(result => s"${result.stringify}\n".byteString)
               answer(Results.Ok.chunked(lease.releasing(results)).as("application/x-ndjson"))
           }
         }
@@ -82,7 +86,7 @@ object Serving {
             lease.release()
             Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
-            PluginUtils.subscribe(lease.client, opts, scope = TrafficScope(Some(route.id), channel)).map {
+            PluginUtils.subscribe(lease.client, opts, scope = scopeOf(route, channel, attrs)).map {
               case Left(error)   =>
                 lease.release()
                 Left(error)
@@ -116,7 +120,7 @@ object Serving {
             lease.release()
             Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
-            PluginUtils.subscribe(lease.client, opts, SseIds.resume(kind, lastEventId), TrafficScope(Some(route.id), channel)).map {
+            PluginUtils.subscribe(lease.client, opts, SseIds.resume(kind, lastEventId), scopeOf(route, channel, attrs)).map {
               case Left(error)   =>
                 lease.release()
                 Left(error)
@@ -200,7 +204,7 @@ object Serving {
                     // a broker that replays reads the replies from before they could be read
                     val ready         = if (ReplyListener.fromDate(lease.client)) Future.unit else listener.whenReady(timeout)
                     val published     = ready.flatMap { _ =>
-                      lease.releasing(PluginUtils.publishAll(lease.client, Source.single(Right(Outgoing(event, routing))), opts, TrafficScope(Some(route.id), channel)).runWith(Sink.head))
+                      lease.releasing(PluginUtils.publishAll(lease.client, Source.single(Right(Outgoing(event, routing))), opts, scopeOf(route, channel, attrs)).runWith(Sink.head))
                     }
                     published
                       .flatMap { result =>
@@ -271,7 +275,7 @@ object Serving {
                   releaseAll()
                   PluginUtils.badRequest(error).leftf
                 case (Right(optsIn), Right(optsOut)) =>
-                  session(route, TrafficScope(Some(route.id), channel), in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll())
+                  session(route, scopeOf(route, channel, attrs), in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll())
               }
             }
         }

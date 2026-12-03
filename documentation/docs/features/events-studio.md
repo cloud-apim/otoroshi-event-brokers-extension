@@ -36,8 +36,10 @@ and changed, from the backoffice too.
 
 - **Overview**: the base URL, the three steps to a working API, the numbers of the last 24 hours, a quickstart.
 - **API**: every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
-- **Activity**: published, consumed, refused, latency, open subscriptions, the busiest channels and topics,
-  over a period. Without the user analytics, the live counters of the node.
+- **Activity**: published, consumed, refused, latency, open subscriptions, the busiest channels, topics and
+  api keys, over a period, for every consumer or narrowed to one api key (its calls, its errors, what it
+  published and consumed: the usage button of the API Keys page). Without the user analytics, the live
+  counters of the node.
 - **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the brokers.
 - **Console**: publish an event, follow a channel live (server-sent events), peek at what it holds without
   acking anything, send a request and read its reply. The console calls the events gateway of the route,
@@ -48,9 +50,10 @@ and changed, from the backoffice too.
   options callers may set and the topics they may name.
 - **Brokers**: connect Kafka, RabbitMQ, Pulsar, Redis, MQTT or ActiveMQ Artemis (the main settings, or every
   one of them as json; **Full form** opens the backoffice), see their state and traffic, the lag of a group.
-- **API Keys**: create, disable, reset, delete; scopes per channel and operation, quotas, expiry. Callers
-  send the bearer of a key (`Authorization: Bearer otoapk_…`): it is shown masked, revealed on demand (every
-  reveal is audited), copied or replaced by a new one. The client secret is never shown.
+- **API Keys**: create, disable, reset, delete; what a key may do (every channel, some channels and
+  operations, or rules like `eu-*:subscribe`), quotas, expiry, and its usage. Callers send the bearer of a
+  key (`Authorization: Bearer otoapk_…`): it is shown masked, revealed on demand (every reveal is
+  audited), copied or replaced by a new one. The client secret is never shown.
 - **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried.
 - **Settings**: name, slug, keys required or not, browser origin (CORS), ip addresses, deletion.
 

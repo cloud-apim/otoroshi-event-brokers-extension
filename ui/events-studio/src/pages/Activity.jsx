@@ -16,6 +16,13 @@ const KPIS = [
   { id: 'cloudapim_events_connection_outages_total', label: 'Broker outages', format: fmtInt, inverse: true },
 ];
 
+// the view of one consumer: what its calls did, the brokers being everybody's
+const KEY_KPIS = [
+  { id: 'requests_total', label: 'Calls', format: fmtInt },
+  { id: 'errors_total', label: 'Calls in error', format: fmtInt, inverse: true },
+  ...KPIS.slice(0, 4),
+];
+
 const CHARTS = [
   { id: 'cloudapim_events_traffic_over_time', title: 'Events over time', stacked: false, format: fmtNumber },
   { id: 'cloudapim_events_by_channel_over_time', title: 'Busiest channels', stacked: true, format: fmtNumber },
@@ -35,7 +42,7 @@ function Delta({ value, previous, inverse }) {
   );
 }
 
-function Ranking({ title, items, format = fmtInt }) {
+function Ranking({ title, items, format = fmtInt, onPick }) {
   const max = Math.max(1, ...items.map((i) => Number(i.value) || 0));
   return (
     <div className="card">
@@ -43,7 +50,7 @@ function Ranking({ title, items, format = fmtInt }) {
       {items.length === 0 && <p className="faint small" style={{ marginTop: 8 }}>Nothing over this period.</p>}
       <div style={{ marginTop: 10 }}>
         {items.map((i) => (
-          <div key={i.key} style={{ marginBottom: 8 }}>
+          <div key={i.key} style={{ marginBottom: 8, cursor: onPick ? 'pointer' : 'default' }} onClick={onPick ? () => onPick(i.key) : undefined} title={onPick ? 'Narrow the activity to it' : undefined}>
             <div className="row between small">
               <span className="mono truncate">{i.label || i.key}</span>
               <span>{format(i.value)}</span>
@@ -124,30 +131,38 @@ export function ActivityPage() {
   const [query, setQuery] = useQueryState();
   const period = PERIODS.some((p) => p.value === query.period) ? query.period : '24h';
   const channel = query.channel || '';
+  // one consumer: the api key the page is narrowed to (the usage button of the API Keys page)
+  const apikey = query.apikey || '';
+  const keys = useAsync(() => backend.run('keys.list', workspace.id).catch(() => []), [workspace.id]);
+  const kpis = apikey ? KEY_KPIS : KPIS;
+  const keyName = (id) => ((keys.data || []).find((k) => k.client_id === id) || {}).name;
   const [refresh, setRefresh] = useState(0);
   const channels = useAsync(() => backend.run('channels.list', workspace.id), [workspace.id]);
   const params = channel ? { channel } : {};
   const data = useAsync(async () => {
     try {
-      const kpis = await Promise.all(KPIS.map((k) => runQuery(workspace.id, k.id, { period, params, compare: true })));
-      const charts = await Promise.all(CHARTS.map((c) => runQuery(workspace.id, c.id, { period, params })));
-      const [topChannels, topTopics, byConnection, calls] = await Promise.all([
-        runQuery(workspace.id, 'cloudapim_events_top_channels', { period, params }),
-        runQuery(workspace.id, 'cloudapim_events_top_topics', { period, params }),
-        runQuery(workspace.id, 'cloudapim_events_by_connection', { period, params }),
-        runQuery(workspace.id, 'cloudapim_events_calls_by_channel', { period, params }),
+      const opts = { period, params, ...(apikey ? { apikey } : {}) };
+      const kpiResults = await Promise.all(kpis.map((k) => runQuery(workspace.id, k.id, { ...opts, compare: true })));
+      const charts = await Promise.all(CHARTS.map((c) => runQuery(workspace.id, c.id, opts)));
+      const [topChannels, topTopics, topKeys, byConnection, calls] = await Promise.all([
+        runQuery(workspace.id, 'cloudapim_events_top_channels', opts),
+        runQuery(workspace.id, 'cloudapim_events_top_topics', opts),
+        runQuery(workspace.id, 'cloudapim_events_top_apikeys', opts),
+        runQuery(workspace.id, 'cloudapim_events_by_connection', opts),
+        runQuery(workspace.id, 'cloudapim_events_calls_by_channel', opts),
       ]);
-      return { kpis, charts, topChannels, topTopics, byConnection, calls };
+      return { kpis: kpiResults, charts, topChannels, topTopics, topKeys, byConnection, calls };
     } catch (e) {
       if (e instanceof NoExporterError || (e && e.status === 503)) return { noExporter: true };
       throw e;
     }
-  }, [workspace.id, period, channel, refresh]);
+  }, [workspace.id, period, channel, apikey, refresh]);
   const d = data.data || {};
   return (
     <div className="content">
       <PageHeader title="Activity" description="What went through this event API: events published and consumed, failures, latency, consumers, outages of the brokers.">
         <div className="row">
+          <Select value={apikey} onChange={(v) => setQuery({ apikey: v })} placeholder="Every api key" options={(keys.data || []).map((k) => ({ value: k.client_id, label: k.name }))} />
           <Select value={channel} onChange={(v) => setQuery({ channel: v })} placeholder="Every channel" options={(channels.data || []).map((c) => ({ value: c.name, label: c.name }))} />
           <Select value={period} onChange={(v) => setQuery({ period: v })} options={PERIODS.map((p) => ({ value: p.value, label: p.label }))} />
           <button className="btn sm" onClick={() => setRefresh(refresh + 1)}>
@@ -165,10 +180,18 @@ export function ActivityPage() {
           <Live workspace={workspace} />
         </>
       )}
+      {apikey && (
+        <div className="alert info mb">
+          The activity of the api key <strong>{keyName(apikey) || apikey}</strong>: its calls, and the events it published and consumed.{' '}
+          <button className="btn sm ghost" onClick={() => setQuery({ apikey: null })}>
+            Every api key
+          </button>
+        </div>
+      )}
       {d.kpis && (
         <>
           <div className="grid cols-6 mb">
-            {KPIS.map((k, idx) => {
+            {kpis.map((k, idx) => {
               const value = scalarOf(d.kpis[idx]);
               const previous = d.kpis[idx] && d.kpis[idx].compare && d.kpis[idx].compare.data ? Number(d.kpis[idx].compare.data.value) || 0 : null;
               return (
@@ -191,8 +214,15 @@ export function ActivityPage() {
               );
             })}
           </div>
-          <div className="grid cols-4">
-            <Ranking title="Busiest channels" items={itemsOf(d.topChannels)} />
+          <div className="grid cols-3">
+            {!apikey && (
+              <Ranking
+                title="Busiest api keys"
+                items={itemsOf(d.topKeys).map((i) => ({ ...i, label: keyName(i.key) || i.label }))}
+                onPick={(key) => setQuery({ apikey: key })}
+              />
+            )}
+            <Ranking title="Busiest channels" items={itemsOf(d.topChannels)} onPick={(name) => setQuery({ channel: name })} />
             <Ranking title="Busiest topics" items={itemsOf(d.topTopics)} />
             <Ranking title="By broker" items={itemsOf(d.byConnection)} />
             <Ranking title="Calls by channel" items={itemsOf(d.calls)} />

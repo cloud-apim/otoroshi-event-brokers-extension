@@ -48,6 +48,7 @@ object EventBrokersDashboards {
       widget("latency-ts", "Publish latency (ms)", "cloudapim_events_publish_latency_over_time", "line", 2, 2),
       widget("topics", "Busiest topics", "cloudapim_events_top_topics", "bar", 2, 2, params = Top10),
       widget("brokers", "Events by broker", "cloudapim_events_by_broker", "pie", 2, 2),
+      widget("apikeys", "Busiest api keys", "cloudapim_events_top_apikeys", "bar", 2, 2, params = Top10),
       metric("outages", "Connection outages", "cloudapim_events_connection_outages_total"),
       metric("refused", "Events refused", "cloudapim_events_publish_failed_total"),
       metric("bytes-in", "Bytes published", "cloudapim_events_bytes_in_total", "bytes"),

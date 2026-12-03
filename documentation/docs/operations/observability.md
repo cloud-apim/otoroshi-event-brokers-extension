@@ -42,7 +42,7 @@ events. Webhooks, the exporter, the workflow functions and request reply count o
 ## History and dashboards
 
 Every `traffic.report-interval` (30 seconds), each node sends an `EventBrokerTrafficReport` for every
-route, channel, connection and topic that moved: what was published, refused, consumed and acked,
+route, channel, api key, connection and topic that moved: what was published, refused, consumed and acked,
 the bytes, how long the broker took, the subscriptions opened and open ([reference](../reference/events.md#eventbrokertrafficreport)).
 
 With Otoroshi's user analytics (an analytics exporter to PostgreSQL), the extension keeps them, and
@@ -54,6 +54,8 @@ the changes of state of the connections, in two tables of its own:
 | `cloud-apim.event-brokers-connections` | `<prefix>_cloudapim_event_brokers_connections` | the changes of state of the connections, one row each |
 
 Its queries (`cloudapim_events_*`) show up in the widget wizard of the dashboards and can be alerted on.
+The api key of the callers is the `apikey_id` of the rows: the api key filter of the dashboards narrows
+the traffic to one consumer.
 They take the filters of every query (period, route, tenant, ...) and parameters of their own:
 `channel`, `topic`, `connection`, `broker`, `connection_ids` and `route_ids`.
 
@@ -64,7 +66,7 @@ They take the filters of every query (period, route, tenant, ...) and parameters
 | `cloudapim_events_traffic_over_time`, `_published_over_time`, `_consumed_over_time`, `_failures_over_time`, `_bytes_over_time`, `_publish_latency_over_time` | over time |
 | `cloudapim_events_subscribers_over_time` | the subscriptions open, over time |
 | `cloudapim_events_by_channel_over_time`, `_by_topic_over_time` | the busiest channels and topics, over time |
-| `cloudapim_events_top_channels`, `_top_topics`, `_top_routes`, `_by_connection`, `_by_broker`, `_by_node`, `_channels_table`, `_topics_table` | rankings |
+| `cloudapim_events_top_channels`, `_top_topics`, `_top_routes`, `_top_apikeys`, `_by_connection`, `_by_broker`, `_by_node`, `_channels_table`, `_topics_table` | rankings |
 | `cloudapim_events_connection_outages_total`, `_connection_outages_over_time`, `_outages_by_connection`, `_connection_changes` | the outages of the connections |
 | `cloudapim_events_recent_calls`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events |
 

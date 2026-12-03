@@ -9,6 +9,15 @@ class TrafficReportsSuite extends munit.FunSuite {
 
   val scope = TrafficScope(Some("route_1"), Some("orders"))
 
+  test("the api key of the caller is a dimension of the reports") {
+    val reports = new TrafficReports()
+    val key     = reports.key(scope.copy(apikey = Some("k1")), "c1", Some("orders.v1"))
+    assertEquals(key.apikey, Some("k1"))
+    reports.window(key).published.addAndGet(1)
+    reports.window(reports.key(scope, "c1", Some("orders.v1"))).published.addAndGet(2)
+    assertEquals(reports.drain().map(d => (d._1.apikey, d._2.published)).toSet, Set[(Option[String], Long)](Some("k1") -> 1L, None -> 2L))
+  }
+
   test("a window says what moved since the last drain, then starts again") {
     val reports = new TrafficReports()
     val window  = reports.window(reports.key(scope, "c1", Some("orders.v1")))
@@ -74,6 +83,11 @@ class TrafficReportsSuite extends munit.FunSuite {
     assertEquals(row("subscriptions_open"), java.lang.Long.valueOf(2))
     assertEquals(row("err"), java.lang.Boolean.TRUE)
     assertEquals(row("group_ids").asInstanceOf[Array[String]].toSeq, Seq("default"))
+    assertEquals(row("apikey_id"), null)
+    val withKey = EventBrokersTrafficProjection.toTuple(AnalyticsSamples.traffic(id = "r3", apikey = Some("k1" -> "billing")))
+    val keyed   = names.zipWithIndex.map((n, i) => n -> withKey.getValue(i)).toMap
+    assertEquals(keyed("apikey_id"), "k1")
+    assertEquals(keyed("apikey_name"), "billing")
     assert(EventBrokersTrafficProjection.accepts(AnalyticsSamples.traffic(id = "r1")))
     assert(!EventBrokersTrafficProjection.accepts(AnalyticsSamples.connection("x", "connected")))
   }
@@ -126,7 +140,8 @@ object AnalyticsSamples {
       failed: Long = 1,
       open: Long = 2,
       node: String = "node-1",
-      at: Long = now
+      at: Long = now,
+      apikey: Option[(String, String)] = None
   ): JsObject = Json.obj(
     "@id"            -> id,
     "@timestamp"     -> at,
@@ -139,6 +154,7 @@ object AnalyticsSamples {
     "connection"     -> connection,
     "channel"        -> channel,
     "topic"          -> topic,
+    "apikey"         -> apikey.map((id, name) => Json.obj("clientId" -> id, "clientName" -> name)),
     "published"      -> published,
     "publish_failed" -> failed,
     "consumed"       -> consumed,

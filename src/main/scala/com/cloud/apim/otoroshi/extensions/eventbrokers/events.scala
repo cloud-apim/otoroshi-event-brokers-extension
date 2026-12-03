@@ -111,7 +111,7 @@ final case class EventBrokerWebhookDeliveryFailedAlert(webhook: EventBrokerWebho
 }
 
 /**
- * What went through a node for one key (a route, a channel of an events gateway, a connection, a topic)
+ * What went through a node for one key (a route, a channel of an events gateway, an api key, a connection, a topic)
  * during a window: sent by each node every `traffic.report-interval`, for every key that moved or has a
  * subscription open. The analytics keep them (see `analytics/projections.scala`).
  */
@@ -120,6 +120,7 @@ final case class EventBrokerTrafficReport(
     delta: TrafficDelta,
     route: Option[NgRoute],
     connection: Option[EventBrokerConnection],
+    apikey: Option[otoroshi.models.ApiKey],
     from: Long,
     to: Long,
     env: Env
@@ -149,6 +150,8 @@ final case class EventBrokerTrafficReport(
     "connection"    -> connection.map(connectionJson).getOrElse(Json.obj("id" -> key.connection)),
     "channel"       -> key.channel,
     "topic"         -> key.topic,
+    // the api key of the callers: the consumers of an event api
+    "apikey"        -> key.apikey.map(id => Json.obj("clientId" -> id) ++ apikey.map(k => Json.obj("clientName" -> k.clientName)).getOrElse(Json.obj())),
     "published"     -> delta.published,
     "publish_failed" -> delta.publishFailed,
     "consumed"      -> delta.consumed,

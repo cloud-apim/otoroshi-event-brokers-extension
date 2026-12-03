@@ -41,10 +41,10 @@ final class TrafficCounters {
 }
 
 /**
- * Where traffic happens, beyond its connection: the route serving it, and the channel of an events
- * gateway. Nothing for the webhooks, the reply listeners, the admin api and the integrations.
+ * Where traffic happens, beyond its connection: the route serving it, the channel of an events gateway, and the api
+ * key of the caller. Nothing for the webhooks, the reply listeners, the admin api and the integrations.
  */
-final case class TrafficScope(route: Option[String] = None, channel: Option[String] = None)
+final case class TrafficScope(route: Option[String] = None, channel: Option[String] = None, apikey: Option[String] = None)
 
 object TrafficScope {
   val none: TrafficScope                   = TrafficScope()
@@ -57,8 +57,8 @@ object TrafficScope {
     TopicOptions.iterator.flatMap(k => (opts \ k).asOpt[String].map(_.trim).filter(_.nonEmpty)).nextOption()
 }
 
-/** what a report is about: a route (or none), a channel (or none), a connection and a topic (or its default) */
-final case class TrafficKey(route: Option[String], channel: Option[String], connection: String, topic: Option[String])
+/** what a report is about: a route (or none), a channel (or none), an api key (or none), a connection and a topic (or its default) */
+final case class TrafficKey(route: Option[String], channel: Option[String], connection: String, topic: Option[String], apikey: Option[String] = None)
 
 /** what a report says of a key: what moved during the window, and the subscriptions open at its end */
 final case class TrafficDelta(
@@ -125,7 +125,7 @@ final class TrafficReports(maxTopics: Int = 50) {
         t
       } else "*"
     }
-    TrafficKey(scope.route, scope.channel, connection, capped)
+    TrafficKey(scope.route, scope.channel, connection, capped, scope.apikey)
   }
 
   def window(key: TrafficKey): TrafficWindow = windows.getOrElseUpdate(key, new TrafficWindow())

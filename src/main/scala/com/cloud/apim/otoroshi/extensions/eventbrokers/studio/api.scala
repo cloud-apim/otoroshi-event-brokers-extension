@@ -504,12 +504,21 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       "expired"       -> validUntilOf(apikey).exists(_ <= System.currentTimeMillis()),
       // null: every channel and operation
       "scopes"        -> scopesOf(apikey).map(s => Json.toJson(s)).getOrElse(JsNull).as[JsValue],
+      // the quotas of the danger zone, or quotas of its own
+      "uses_workspace_quotas" -> usesWorkspaceQuotas(apikey),
       "quotas"        -> Json.obj(
         "throttling_quota" -> apikey.select("throttlingQuota").asOpt[JsValue].getOrElse(JsNull).as[JsValue],
         "daily_quota"      -> apikey.select("dailyQuota").asOpt[JsValue].getOrElse(JsNull).as[JsValue],
         "monthly_quota"    -> apikey.select("monthlyQuota").asOpt[JsValue].getOrElse(JsNull).as[JsValue]
       )
     ) ++ (if (withBearer) Json.obj("bearer" -> apikey.select("bearer").asOpt[JsValue].getOrElse(JsNull).as[JsValue]) else Json.obj())
+  }
+
+  private def usesWorkspaceQuotas(apikey: JsObject): Boolean = {
+    val config = EventsStudioConfig.current(env)
+    apikey.select("throttlingQuota").asOpt[Long].contains(config.quota("default_throttling_quota")) &&
+    apikey.select("dailyQuota").asOpt[Long].contains(config.quota("default_daily_quota")) &&
+    apikey.select("monthlyQuota").asOpt[Long].contains(config.quota("default_monthly_quota"))
   }
 
   /** the bearer of a key, for who may manage the keys of the workspace: audited */

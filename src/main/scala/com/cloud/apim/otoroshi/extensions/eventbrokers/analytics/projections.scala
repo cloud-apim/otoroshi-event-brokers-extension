@@ -45,7 +45,7 @@ private[analytics] object Rows {
     tuple.addValue(str(event, "route.name").orNull)
     tuple.addValue(null)
     tuple.addValue(strings(event, "route.groups"))
-    tuple.addValue(null)
+    tuple.addValue(str(event, "apikey.clientId").orNull)
     tuple.addValue(null)
     tuple.addValue(null)
     tuple.addValue(java.lang.Boolean.valueOf(err))
@@ -67,8 +67,8 @@ private[analytics] object Rows {
 }
 
 /**
- * `EventBrokerTrafficReport`: what a node published and consumed for a route, a channel, a connection and
- * a topic during a window, one row each. Counts are summed over rows; the open subscriptions are a gauge
+ * `EventBrokerTrafficReport`: what a node published and consumed for a route, a channel, an api key, a connection
+ * and a topic during a window, one row each (the api key in `apikey_id`, the filter of the platform). Counts are summed over rows; the open subscriptions are a gauge
  * (the most of a key in a bucket, summed over the keys).
  */
 object EventBrokersTrafficProjection extends AnalyticsProjection {
@@ -87,7 +87,7 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
   override def table(settings: UserAnalyticsExporterSettings): String = settings.prefixedTable(Suffix)
 
   private val columns = Seq(
-    "node_id", "node_name", "connection_id", "connection_name", "broker", "channel", "topic", "window_ms",
+    "node_id", "node_name", "connection_id", "connection_name", "broker", "channel", "topic", "apikey_name", "window_ms",
     "published", "publish_failed", "consumed", "acked", "bytes_in", "bytes_out",
     "publish_batches", "publish_ms_sum", "publish_ms_max", "subscriptions_opened", "subscriptions_open"
   )
@@ -101,6 +101,7 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
       |  broker               TEXT,
       |  channel              TEXT,
       |  topic                TEXT,
+      |  apikey_name          TEXT,
       |  window_ms            BIGINT      NOT NULL DEFAULT 0,
       |  published            BIGINT      NOT NULL DEFAULT 0,
       |  publish_failed       BIGINT      NOT NULL DEFAULT 0,
@@ -118,7 +119,8 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
   override def indexStatements(settings: UserAnalyticsExporterSettings): Seq[String] = {
     val t      = table(settings)
     val prefix = indexPrefix(settings, "cebt")
-    AnalyticsProjection.commonIndexes(t, prefix) ++ Seq(
+    // a table created before the api keys were counted gets their name
+    Seq(s"ALTER TABLE $t ADD COLUMN IF NOT EXISTS apikey_name TEXT;") ++ AnalyticsProjection.commonIndexes(t, prefix) ++ Seq(
       s"CREATE INDEX IF NOT EXISTS idx_${prefix}_connection_ts ON $t (connection_id, ts DESC);",
       s"CREATE INDEX IF NOT EXISTS idx_${prefix}_channel_ts ON $t (route_id, channel, ts DESC) WHERE channel IS NOT NULL;"
     )
@@ -135,6 +137,7 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
     tuple.addValue(str(event, "connection.broker").orNull)
     tuple.addValue(str(event, "channel").orNull)
     tuple.addValue(str(event, "topic").orNull)
+    tuple.addValue(str(event, "apikey.clientName").orNull)
     Seq(
       "window.duration_ms", "published", "publish_failed", "consumed", "acked", "bytes_in", "bytes_out",
       "publish.batches", "publish.ms_sum", "publish.ms_max", "subscriptions.opened", "subscriptions.open"

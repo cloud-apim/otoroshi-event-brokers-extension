@@ -23,8 +23,9 @@ Sent each time a connection changes state on a node.
 
 ## EventBrokerTrafficReport
 
-Sent by each node every `traffic.report-interval` (30 seconds), for every route, channel, connection and
-topic that moved during the window, or has a subscription open at its end. The route and the channel
+Sent by each node every `traffic.report-interval` (30 seconds), for every route, channel, api key,
+connection and topic that moved during the window, or has a subscription open at its end. The api key is
+the one of the caller (none on a route without keys). The route and the channel
 are those of the plugin or the [events gateway](../routes/events-gateway.md) that served the traffic;
 none for the webhooks, the exporter, the workflow functions and the admin API. The topic is what the
 call named (topic, queue, stream, address, routing key), none for the default of the connection.
@@ -39,6 +40,7 @@ call named (topic, queue, stream, address, routing key), none for the default of
   "connection": { "id": "connection_...", "name": "orders", "broker": "kafka", "_loc": { "tenant": "default", "teams": ["default"] } },
   "channel": "orders",
   "topic": "orders.v1",
+  "apikey": { "clientId": "h1krf8sbqo955gww", "clientName": "billing service" },
   "published": 120, "publish_failed": 0, "consumed": 118, "acked": 118,
   "bytes_in": 48211, "bytes_out": 47402,
   "publish": { "batches": 31, "ms_sum": 140, "ms_max": 22 },

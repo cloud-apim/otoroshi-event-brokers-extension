@@ -58,7 +58,7 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
   private val redis = Json.obj("id" -> "c2", "name" -> "Cache", "broker" -> "redis", "_loc" -> Json.obj("tenant" -> "acme", "teams" -> Json.arr("red")))
 
   private val reports = Seq(
-    traffic("r1", published = 10, consumed = 7, failed = 1, open = 2, node = "node-1"),
+    traffic("r1", published = 10, consumed = 7, failed = 1, open = 2, node = "node-1", apikey = Some("k1" -> "billing")),
     traffic("r2", published = 5, consumed = 0, failed = 0, open = 1, node = "node-2"),
     traffic("r3", channel = Some("payments"), topic = Some("payments.v1"), published = 20, consumed = 20, failed = 0, open = 0),
     traffic("r4", route = false, channel = None, topic = Some("webhooks-in"), connection = redis, published = 0, consumed = 3, failed = 0, open = 0)
@@ -171,6 +171,22 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
     val ts    = (run("cloudapim_events_traffic_over_time").data \ "series").as[Seq[JsValue]]
     assertEquals(ts.map(s => (s \ "name").as[String]), Seq("published", "consumed", "refused"))
     assertEquals(ts.map(s => (s \ "points").as[Seq[JsValue]].map(p => (p \ "value").as[Long]).sum), Seq(35L, 30L, 1L))
+  }
+
+  test("the consumers: narrowed to an api key, ranked by api key") {
+    assertEquals(value(run("cloudapim_events_published_total", filters = period.copy(apikeyId = Some("k1")))), 10.0)
+    assertEquals(value(run("cloudapim_events_consumed_total", filters = period.copy(apikeyId = Some("k1")))), 7.0)
+    assertEquals(value(run("cloudapim_events_published_total", filters = period.copy(apikeyId = Some("nobody")))), 0.0)
+    assertEquals(items(run("cloudapim_events_top_apikeys")).map(i => ((i \ "key").as[String], (i \ "label").as[String], (i \ "value").as[Long])), Seq(("k1", "billing", 17L)))
+  }
+
+  test("a table created before the api keys were counted gets their column") {
+    val old = s"${settings.schema}.old_traffic"
+    exec(s"CREATE TABLE IF NOT EXISTS $old (id TEXT PRIMARY KEY, topic TEXT)")
+    val alter = EventBrokersTrafficProjection.indexStatements(settings).head.replace(EventBrokersTrafficProjection.table(settings), old)
+    exec(alter)
+    exec(alter)
+    exec(s"INSERT INTO $old (id, topic, apikey_name) VALUES ('x', 't', 'n')")
   }
 
   test("the connections: outages and their history") {

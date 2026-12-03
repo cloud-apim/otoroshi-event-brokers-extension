@@ -129,7 +129,8 @@ class EventsGatewaySuite extends BrokerSuite {
     val apikeys     = NgPluginInstance(plugin = NgPluginHelper.pluginId[ApikeyCalls], config = NgPluginInstanceConfig(NgApikeyCallsConfig().json.as[JsObject]))
     val run         = uniq("run")
     val route       = gateway(Seq(channel("orders", log()), channel("audit", log())), before = Seq(apikeys))
-    val reader      = Gateway.basicAuth(Gateway.createApikey(route, Map("event_brokers_scopes" -> "orders:subscribe")))
+    val readerKey   = Gateway.createApikey(route, Map("event_brokers_scopes" -> "orders:subscribe"))
+    val reader      = Gateway.basicAuth(readerKey)
     val everything  = Gateway.basicAuth(Gateway.createApikey(route))
     val nothing     = Gateway.basicAuth(Gateway.createApikey(route, Map("event_brokers_scopes" -> "")))
     // what the reader sees
@@ -142,6 +143,13 @@ class EventsGatewaySuite extends BrokerSuite {
     publish(route, "orders", 7, run, Seq(everything))
     val events = await(collect(Gateway.ndjson(route, "/channels/orders/events" + opts("take" -> 1), Seq(reader)), take = 1))
     assertEquals(numbers(events), Seq(7))
+    // the reports count what the reader consumed under its api key
+    def keyed = Gateway.events.toArray.toSeq.collect {
+      case e: JsObject if (e \ "@type").asOpt[String].contains("EventBrokerTrafficReport") && (e \ "apikey" \ "clientId").asOpt[String].contains(readerKey._1) => e
+    }
+    eventually("a report of the reader")(keyed.map(r => (r \ "consumed").as[Long]).sum >= 1)
+    assertEquals((keyed.head \ "apikey" \ "clientName").asOpt[String], Some(readerKey._1))
+    assertEquals(EventBrokersTrafficProjection.toTuple(keyed.head).getValue(9), readerKey._1)
     // empty scopes: nothing
     assertEquals((Json.parse(call(route, HttpMethods.GET, "/channels", headers = Seq(nothing))._2) \ "channels").as[Seq[JsValue]], Seq.empty)
     // without a key, the route says no before the gateway is called
