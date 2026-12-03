@@ -25,14 +25,14 @@ const sidebars = {
       type: 'category',
       label: 'Routes',
       collapsed: false,
-      items: ['routes/plugins', 'routes/publishing', 'routes/consuming', 'routes/sse-and-websockets', 'routes/request-reply'],
+      items: ['routes/plugins', 'routes/events-gateway', 'routes/publishing', 'routes/consuming', 'routes/sse-and-websockets', 'routes/request-reply'],
     },
     'cloudevents',
     {
       type: 'category',
       label: 'Features',
       collapsed: false,
-      items: ['features/webhooks', 'features/try-a-connection', 'features/data-exporter', 'features/workflows'],
+      items: ['features/events-studio', 'features/webhooks', 'features/try-a-connection', 'features/data-exporter', 'features/workflows'],
     },
     {
       type: 'category',

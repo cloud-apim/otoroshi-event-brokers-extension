@@ -8,3 +8,6 @@ target/
 target
 node_modules
 /logs
+
+# the build of Events Studio (ui/events-studio): npm run build before sbt assembly
+/src/main/resources/cloudapim/extensions/event-brokers/studio/

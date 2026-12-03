@@ -22,11 +22,14 @@ them.
   without a dropped request; TLS with the certificates of the Otoroshi store, SASL, tokens, vaults.
 - **Routes**: an HTTP ingester (one result per event, once the broker took it), HTTP, server-sent
   events and websocket consumers (groups, at-least-once delivery, replay, resume where a client
-  stopped), request reply. The route decides what its callers may ask.
+  stopped), request reply. The route decides what its callers may ask. An events gateway serves
+  several channels on one route, with api keys scoped to some of them and an AsyncAPI document.
 - **CloudEvents** everywhere, with the protocol binding of each broker.
 - **Each broker at its best**: Kafka keys, offsets and producer tuning; RabbitMQ confirms, topologies
   and streams; Pulsar subscriptions; Redis streams groups and claims; MQTT 5 shared subscriptions;
   Artemis routing types, selectors, message groups, duplicate detection.
+- **Events Studio**: a console organised by workspace, each an event API ready to use: brokers, channels,
+  api keys, webhooks, a console to try it, its activity (`/extensions/cloud-apim/events-studio`).
 - **Webhooks**: events pushed to HTTP endpoints, signed, retried, dead-lettered, delivered by one node
   of a cluster at a time.
 - **Integrations**: a data exporter for Otoroshi's own events, workflow functions.
@@ -48,7 +51,7 @@ Then follow the [quickstart](https://cloud-apim.github.io/otoroshi-event-brokers
 
 | Suites                                   | What they run against                                        | Needs   |
 |------------------------------------------|--------------------------------------------------------------|---------|
-| `CloudEventSuite`, `PluginConfigSuite`, `ConnectionManagerSettingsSuite`, `SettingsSuite`, `KafkaPropertiesSuite` | the code alone | nothing |
+| `CloudEventSuite`, `PluginConfigSuite`, `GatewaySuite`, `TrafficReportsSuite`, `ConnectionManagerSettingsSuite`, `SettingsSuite`, `KafkaPropertiesSuite` | the code alone | nothing |
 | `it.ConnectionManagerSuite`              | the connection lifecycle over fake brokers, on the env of an Otoroshi in the test jvm | nothing |
 | `it.ConnectionsApiSuite`                 | what the admin api accepts as connections, on an Otoroshi in the test jvm | nothing |
 | `it.PolicySuite`                         | what a caller may ask under the configuration of its plugin, against Kafka | docker  |
@@ -58,6 +61,9 @@ Then follow the [quickstart](https://cloud-apim.github.io/otoroshi-event-brokers
 | `it.AuthSuite`                           | authentication against every broker: Kafka SASL SCRAM and PLAIN, Pulsar tokens, Redis ACL users, MQTT and RabbitMQ passwords | docker  |
 | `it.WebhookSuite`                        | webhooks against an HTTP endpoint in the test jvm: modes, signature, retries, dead letters, alerts, two nodes sharing their locks in Redis | docker  |
 | `it.TryoutSuite`, `it.IntegrationsSuite` | the publish and peek admin routes, the data exporter, the workflow functions, request reply | docker  |
+| `it.EventBrokersQueriesSuite`            | every analytics query of the extension against a real PostgreSQL, under every filter | docker  |
+| `it.StudioApiSuite`                      | the admin api of Events Studio: workspaces, owned and shared brokers, channels, keys, webhooks, rights, deletion | docker  |
+| `it.EventsGatewaySuite`                  | the channels of an events gateway route over Redis streams and Kafka: every endpoint, websockets, api key scopes, AsyncAPI | docker  |
 | `it.ObservabilitySuite`                  | the traffic counters of the connections and the routes, the metrics, the lag of Kafka and Redis streams groups | docker  |
 | `it.MqttReconnectSuite`                  | the mqtt client alone, against a mosquitto restarted on the same port | docker  |
 

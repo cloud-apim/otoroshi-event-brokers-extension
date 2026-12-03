@@ -8,6 +8,8 @@ OTOROSHI="${OTOROSHI_HOME:-$HERE/../otoroshi/otoroshi}"
 JAR="$HERE/target/scala-3.8.4/otoroshi-event-brokers-extension-assembly_3-dev.jar"
 LINK="$OTOROSHI/lib/vendor-event-brokers.jar"
 
+# the front of Events Studio is not committed: the assembly refuses to run without it
+(cd "$HERE/ui/events-studio" && ([ -d node_modules ] || npm install --no-audit --no-fund) && npm run build)
 (cd "$HERE" && sbt assembly)
 
 if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then

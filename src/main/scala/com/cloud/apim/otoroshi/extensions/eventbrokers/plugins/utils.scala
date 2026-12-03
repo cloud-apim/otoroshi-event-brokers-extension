@@ -233,7 +233,7 @@ object PluginUtils {
    * opens the subscription the call asks for, or says why it cannot: 400 for the call, 502 for the
    * broker. `resume`: where a client coming back stopped, wins over what the options say
    */
-  def subscribe(client: EventBrokerClient, opts: JsObject, resume: Option[StartFrom] = None, route: Option[String] = None)(using
+  def subscribe(client: EventBrokerClient, opts: JsObject, resume: Option[StartFrom] = None, scope: TrafficScope = TrafficScope.none)(using
       env: Env,
       ec: ExecutionContext
   ): Future[Either[NgProxyEngineError, Source[ReceivedEvent, ?]]] =
@@ -250,7 +250,7 @@ object PluginUtils {
             Future
               .fromTry(Try(client.subscribe(spec)))
               .flatten
-              .map(source => Right(Traffic.of(env).map(_.watch(client, route)(source)).getOrElse(source)): Either[NgProxyEngineError, Source[ReceivedEvent, ?]])
+              .map(source => Right(Traffic.of(env).map(_.watch(client, scope, TrafficScope.topicOf(opts))(source)).getOrElse(source)): Either[NgProxyEngineError, Source[ReceivedEvent, ?]])
               .recover { case NonFatal(e) => Left(consumeError(e)) }
         }
     }
@@ -276,7 +276,7 @@ object PluginUtils {
    * in order, with the id of the event. an invalid event, or a broker failing, gives failed results,
    * not a broken stream
    */
-  def publishAll(client: EventBrokerClient, events: Source[Either[String, Outgoing], ?], opts: JsObject, route: Option[String] = None)(using
+  def publishAll(client: EventBrokerClient, events: Source[Either[String, Outgoing], ?], opts: JsObject, scope: TrafficScope = TrafficScope.none)(using
       env: Env,
       ec: ExecutionContext
   ): Source[JsObject, ?] =
@@ -289,7 +289,8 @@ object PluginUtils {
           if (messages.isEmpty) Future.successful(Seq.empty[PublishResult])
           else {
             val batch = Future.fromTry(Try(client.publish(messages, opts))).flatten.recover { case NonFatal(e) => messages.map(_ => PublishResult.failed(e)) }
-            Traffic.of(env).map(_.publishing(client, route)(batch)).getOrElse(batch)
+            val described = valid.zip(messages).map((o, m) => EventFacts.of(o.event, m.data.size.toLong))
+            Traffic.of(env).map(_.publishing(client, scope, TrafficScope.topicOf(opts), described)(batch)).getOrElse(batch)
           }
         published.map { results =>
           val byEvent = valid.zip(results).iterator

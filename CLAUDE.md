@@ -14,6 +14,9 @@ the integration tests.
 
 ## Build Commands
 
+The front of Events Studio (`ui/events-studio`, node 24) is built before the assembly: `mise run assembly`,
+or `npm install && npm run build` there, then `sbt assembly`.
+
 ```bash
 sbt compile
 sbt test                                   # unit + integration suites (sequential)
@@ -44,8 +47,8 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   `PulsarSettings`, `RedisSettings`, `MqttSettings`, `ArtemisSettings`), read with `Fields`: snake_case, every error
   collected with its path, unknown fields refused, format checks skipped for `${vault://...}` values.
   `BrokerSettings.template(kind)` is what `_template?broker=` and the backoffice form start from. A new
-  setting goes in the case class, its `read`, its `json`, the form (`EventBrokerConnectionsPage.js`)
-  and `SettingsSuite`
+  setting goes in the case class, its `read`, its `json`, the form (`EventBrokerConnectionsPage.js`),
+  `SettingsSuite`, and `ui/events-studio/src/lib/brokers.js` when it deserves a field of its own there
 - **manager.scala** - `ConnectionManager`, owned by the extension and fed by `syncStates`: one
   `ConnectionSlot` per connection, holding the `ConnectionHandle` serving requests and, while new
   settings connect, the next one (make before break). A handle connects in the background with backoff,
@@ -63,10 +66,18 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
 - **tryout.scala** - `ConnectionTryout`: the `_publish` and `_peek` admin routes of a connection
 - **integrations.scala** - what the data exporter (`plugins/exporter.scala`) and the workflow functions
   (`EventBrokersWorkflows`, registered in `start`) share: publish and consume through a lease
-- **traffic.scala** - `Traffic`: the counters of each connection and route of the node (published,
-  failed, consumed, acked, open subscriptions, publish latency), fed by `PluginUtils.publishAll` /
-  `subscribe` (`watch`, `publishing`) and sent to otoroshi's metrics. `EventBrokerClient.lag` is
-  implemented by kafka and redis streams
+- **traffic.scala** - `Traffic`: the counters of each connection, route and gateway channel of the node
+  (published, failed, consumed, acked, open subscriptions, publish latency), fed by `PluginUtils.publishAll` /
+  `subscribe` (`watch`, `publishing`, with a `TrafficScope`: route and channel) and sent to otoroshi's
+  metrics; and `TrafficReports`, the windows by route, channel, connection and topic that the extension
+  drains every `traffic.report-interval` into `EventBrokerTrafficReport` events. `EventBrokerClient.lag`
+  is implemented by kafka and redis streams
+- **analytics/** - what the user analytics keep and answer: the projections of the traffic reports and of
+  the connection state changes (projections.scala), the `cloudapim_events_*` queries (queries.scala, on
+  the sql blocks of sql.scala, every one with `channel`, `topic`, `connection`, `broker`, `type`,
+  `content_type`, `access`, `webhook`, `connection_ids`, `route_ids` parameters, values inlined only when
+  they match `Literal`; `cloudapim_events_breakdown` and `_series_by` take any of the `Dimensions`) and
+  the seeded dashboard (dashboards.scala)
 - **replies.scala** - `ReplyListeners`: one reply subscription per connection and destination on each
   node, for the request reply plugin (`plugins/reply.scala`)
 - **events.scala** - `EventBrokerConnectionEvent` (each state change) and
@@ -96,16 +107,33 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   protocol (addresses, routing types, queues), not jms; a subscription's session delivers on a thread
   that waits while the subscriber is behind (the consumer window then stops the broker)
 - **plugins/** - `HttpEventsIngester`, `HttpEventsConsumer` (http.scala), `SseEventConsumer` (sse.scala),
-  `IngesterConsumerWebsocket` (ws.scala), `HttpEventsRequestReply` (reply.scala), `EventBrokersDataExporter`
-  (exporter.scala); events.scala reads requests into events (`Ingest`), writes
+  `IngesterConsumerWebsocket` (ws.scala), `HttpEventsRequestReply` (reply.scala), `EventsGateway`
+  (gateway.scala), `EventBrokersDataExporter` (exporter.scala). They only read their config: what they
+  serve is in serving.scala (`Serving.publish`, `consume`, `stream`, `websocket`, `requestReply`), called
+  by the single-connection plugins with their config and by the gateway with the one of the channel a call
+  names. channels.scala holds the gateway's config (`EventsGatewayConfig`, `GatewayChannel`), the scopes of
+  the api keys (`Scopes`, `event_brokers_scopes` metadata), its paths (`GatewayEndpoint`, read from the end
+  of the path) and its AsyncAPI document; events.scala reads requests into events (`Ingest`), writes
   them (`Output`, `OutputFormat`: cloudevents or raw) and makes the SSE ids (`SseIds`: kafka offsets,
   redis stream ids, pulsar message ids, rabbitmq stream offsets, for `Last-Event-ID` resume); utils.scala holds the shared plugin config
   (`EventBrokerPluginConfig`: `options` fixed by the route and evaluated with the expression language,
   `allowed_overrides`, `allowed_topics`), `CallOptions` (the policy: a caller option not allowed is a
   400, caller values are never evaluated, per-event routing is checked too), `subscriptionSpec`
   (options to `SubscriptionSpec`), `subscribe`, `handOver` and `publishAll` (batches of 100 / 10 ms).
-  ws.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
+  serving.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
   Test routes allow every option (`Gateway.everythingAllowed`); `PolicySuite` tests the policy
+- **studio/** - Events Studio: `EventsStudio` (studio.scala: the page, its assets, the bootstrap, the
+  settings of the danger zone, the console, which calls the `EventsGateway` of a workspace route in process
+  for the backoffice user) and `EventsStudioApi` (api.scala, on base.scala: the admin api of the studio,
+  `/api/extensions/cloud-apim/extensions/event-brokers/studio`, its only writer; every entity read and
+  written with the rights of the caller, through the resource access of the admin api). A workspace is a
+  team and a route tagged `events_studio_workspace`; what it owns carries the same metadata; nothing else
+  is stored
+- **ui/events-studio/** - the front of the studio (React 19, plain css, no ui library, the same base as AI
+  Studio), built by vite into `src/main/resources/cloudapim/extensions/event-brokers/studio`, not committed:
+  `sbt assembly` refuses to run without it (`mise run studio:build`). `src/core/ops.js` lists the operations
+  with the permission each needs; `npm test` checks them against the routes of api.scala. A route added to
+  the studio api gets its operation there
 - **src/main/resources/cloudapim/extensions/event-brokers/** - backoffice page (plain JS, no build) and icon
 
 Source paths don't always match packages: the extension entry point and the plugins are declared in

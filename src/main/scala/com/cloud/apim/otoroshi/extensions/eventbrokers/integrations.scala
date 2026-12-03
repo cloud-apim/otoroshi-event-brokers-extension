@@ -43,7 +43,7 @@ object Integrations {
    * publishes events through a connection: one result per event. `raw`: their data alone, without the
    * cloudevents binding of the broker (no attributes anywhere)
    */
-  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, raw: Boolean = false)(using
+  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, raw: Boolean = false, access: String = "workflow")(using
       env: Env,
       ec: ExecutionContext
   ): Future[Either[String, Seq[JsObject]]] = {
@@ -52,11 +52,11 @@ object Integrations {
       case Left(error)  => Future.successful(Left(error))
       case Right(lease) =>
         val published =
-          if (!raw) PluginUtils.publishAll(lease.client, Source(events.toList).map(e => Right(Outgoing(e))), options).runWith(Sink.seq)
+          if (!raw) PluginUtils.publishAll(lease.client, Source(events.toList).map(e => Right(Outgoing(e))), options, TrafficScope.access(access)).runWith(Sink.seq)
           else {
             val messages = events.map(e => BrokerMessage(key = e.extension("partitionkey").map(ByteString(_)), data = e.data.getOrElse(ByteString.empty)))
             val batch    = Future.fromTry(Try(lease.client.publish(messages, options))).flatten
-            Traffic.of(env).map(_.publishing(lease.client, None)(batch)).getOrElse(batch).map(_.zip(events).map((r, e) => r.json ++ Json.obj("id" -> e.id)))
+            Traffic.of(env).map(_.publishing(lease.client, TrafficScope.access(access), events = events.map(e => EventFacts.of(e, e.data.map(_.size.toLong).getOrElse(0L))))(batch)).getOrElse(batch).map(_.zip(events).map((r, e) => r.json ++ Json.obj("id" -> e.id)))
           }
         lease.releasing(published).map(Right(_)).recover { case NonFatal(e) => Left(ConnectionManager.describe(e)) }
     }
@@ -70,7 +70,7 @@ object Integrations {
       case Right(lease) =>
         val client = lease.client
         lease.releasing(
-          PluginUtils.subscribe(client, options).flatMap {
+          PluginUtils.subscribe(client, options, scope = TrafficScope.access("workflow")).flatMap {
             case Left(error)   => error.asResult().flatMap(r => r.body.consumeData.map(b => Left(s"${r.header.status}: ${b.utf8String}")))
             case Right(events) =>
               PluginUtils
