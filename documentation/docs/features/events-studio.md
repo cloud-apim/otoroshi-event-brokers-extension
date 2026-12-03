@@ -34,40 +34,93 @@ and changed, from the backoffice too.
 
 ## The pages
 
-- **Overview**: the base URL, the three steps to a working API, the numbers of the last 24 hours, a quickstart.
-- **API**: every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
-- **Activity**: what went through the API, one tab per theme. **Overview** (published, consumed, refused,
-  latency, open subscriptions, the busiest api keys, channels and topics), **Consumers** (by api key),
-  **Channels**, **Brokers** (by connection, kind and Otoroshi node, outages, changes of state), **Topics**,
-  **Events** (by type of cloudevent and by content type), **Access** (how events got in and out: http
-  `POST`, json lines, server-sent events, websocket, request reply, webhooks, exporter, workflows, admin
-  api), **Webhooks** (read, delivered, retried, given up, dead-lettered) and **Calls** (the http calls of
-  the channels: status, duration, by channel and api key). The api key, the channel and the broker are
-  picked above the tabs; a click on a row of a breakdown narrows every tab to it (a topic, a type, a
-  content type, an access, a webhook), each filter shown as a chip that removes it. The usage button of
-  the API Keys page opens the activity of its key. Without the user analytics, the live counters of the
-  node.
-- **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the
-  brokers, narrowed to an api key, a channel or a broker (its channels, for the calls).
+The home lists the workspaces the signed-in user may see, and creates new ones.
+
+![The workspaces](./img/events-studio/workspaces.jpg)
+
+### Overview
+
+The base URL, the three steps to a working API, the numbers of the last 24 hours, a quickstart.
+
+![The overview of a workspace](./img/events-studio/overview.jpg)
+
+### API
+
+Every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
+
+![The API of a workspace](./img/events-studio/api.jpg)
+
+### Activity
+
+What went through the API, one tab per theme:
+
+- **Overview**: published, consumed, refused, latency, open subscriptions, the busiest api keys, channels
+  and topics.
+- **Consumers**: by api key. **Channels**. **Topics**.
+- **Brokers**: by connection, kind and Otoroshi node, outages, changes of state.
+- **Events**: by type of cloudevent and by content type.
+- **Access**: how events got in and out: http `POST`, json lines, server-sent events, websocket, request
+  reply, webhooks, exporter, workflows, admin api.
+- **Webhooks**: read, delivered, retried, given up, dead-lettered.
+- **Calls**: the http calls of the channels: status, duration, by channel and api key.
+
+The api key, the channel and the broker are picked above the tabs; a click on a row of a breakdown narrows
+every tab to it (a topic, a type, a content type, an access, a webhook), each filter shown as a chip that
+removes it. The usage button of the API Keys page opens the activity of its key. Without the user
+analytics, the live counters of the node.
+
+![The activity of a workspace](./img/events-studio/activity.jpg)
+
+![The events of a workspace, by type and content type](./img/events-studio/activity-events.jpg)
+
+### Logs
+
+The latest calls of the channels, the ones answered with an error, the changes of state of the brokers,
+narrowed to an api key, a channel or a broker (its channels, for the calls).
+
+![The logs of a workspace](./img/events-studio/logs.jpg)
 
 Activity and Logs share the toolbar of the other studios: a period (a preset, or from a date and time to
 another), a reload button with the time of the data shown, an automatic reload (every 10 seconds to every
 5 minutes, remembered in the browser with the period) and **Export CSV** (the activity broken down by any
 dimension, or bucket by bucket; the logs shown). The filters live in the url: a view can be linked to as it
 is.
-- **Console**: publish an event, follow a channel live (server-sent events), peek at what it holds without
-  acking anything, send a request and read its reply. The console calls the events gateway of the route,
-  in process, for the signed-in user: the options and the policy of the channels apply, the scopes of the
-  keys do not. Following a channel reads it like a caller: in a group, or from a queue, it takes its share.
-- **Channels**: open a channel on a broker: where it reads and writes (topic, queue, stream, address), what
-  callers may do there (publish, subscribe, request reply), the group, the delivery, where to start, the
-  options callers may set and the topics they may name.
-- **Brokers**: connect Kafka, RabbitMQ, Pulsar, Redis, MQTT or ActiveMQ Artemis (the main settings, or every
-  one of them as json; **Full form** opens the backoffice), see their state and traffic, the lag of a group.
-- **API Keys**: create, disable, reset, delete; what a key may do (every channel, some channels and
-  operations, or rules like `eu-*:subscribe`), quotas, expiry, and its usage. Callers send the bearer of a
-  key (`Authorization: Bearer otoapk_…`): it is shown masked, revealed on demand (every reveal is
-  audited), copied or replaced by a new one. The client secret is never shown.
+
+### Console
+
+Publish an event, follow a channel live (server-sent events), peek at what it holds without acking
+anything, send a request and read its reply. The console calls the events gateway of the route, in
+process, for the signed-in user: the options and the policy of the channels apply, the scopes of the keys
+do not. Following a channel reads it like a caller: in a group, or from a queue, it takes its share.
+
+![The console](./img/events-studio/console.jpg)
+
+### Channels
+
+Open a channel on a broker: where it reads and writes (topic, queue, stream, address), what callers may do
+there (publish, subscribe, request reply), the group, the delivery, where to start, the options callers may
+set and the topics they may name.
+
+![The channels of a workspace](./img/events-studio/channels.jpg)
+
+### Brokers
+
+Connect Kafka, RabbitMQ, Pulsar, Redis, MQTT or ActiveMQ Artemis (the main settings, or every one of them as
+json; **Full form** opens the backoffice), see their state and traffic, the lag of a group.
+
+![The brokers of a workspace](./img/events-studio/brokers.jpg)
+
+### API Keys
+
+Create, disable, reset, delete; what a key may do (every channel, some channels and operations, or rules
+like `eu-*:subscribe`), quotas, expiry, and its usage (the chart button opens the activity of the key).
+Callers send the bearer of a key (`Authorization: Bearer otoapk_…`): it is shown masked, revealed on demand
+(every reveal is audited), copied or replaced by a new one. The client secret is never shown.
+
+![The api keys of a workspace](./img/events-studio/keys.jpg)
+
+### Webhooks and settings
+
 - **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried.
 - **Settings**: name, slug, keys required or not, browser origin (CORS), ip addresses, deletion.
 
