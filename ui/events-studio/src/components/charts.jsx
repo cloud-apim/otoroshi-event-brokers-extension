@@ -26,12 +26,18 @@ function useWidth() {
   return [ref, width];
 }
 
-function niceMax(max) {
-  if (max <= 0) return 1;
-  const exp = Math.pow(10, Math.floor(Math.log10(max)));
-  const f = max / exp;
-  const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
-  return nice * exp;
+// the vertical axis: from 0 to a multiple of a step of 1, 2 or 5 times a power of ten, three to five steps. Never a
+// step under 1: the charts count events or milliseconds, a step of 0.5 would print the same rounded label twice
+function niceScale(max) {
+  if (!(max > 0)) return { max: 1, ticks: [0, 1] };
+  const raw = Math.max(1, max / 5);
+  const exp = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / exp;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = 0; v <= top; v += step) ticks.push(v);
+  return { max: top, ticks };
 }
 
 // merge `series` ([{name, points: [{ts, value}]}]) into buckets [{ts, values: {name: value}}]
@@ -95,8 +101,7 @@ function Tooltip({ x, y, width, title, rows, format }) {
   );
 }
 
-function Axes({ width, height, pad, max, format, buckets, bucket }) {
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
+function Axes({ width, height, pad, max, ticks, format, buckets, bucket }) {
   const labelEvery = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor((width - pad.l) / 70))));
   const step = (width - pad.l - pad.r) / Math.max(1, buckets.length);
   const span = buckets.length > 1 ? buckets[buckets.length - 1].ts - buckets[0].ts : 0;
@@ -104,12 +109,12 @@ function Axes({ width, height, pad, max, format, buckets, bucket }) {
   return (
     <g>
       {ticks.map((t) => {
-        const y = pad.t + (height - pad.t - pad.b) * (1 - t);
+        const y = pad.t + (height - pad.t - pad.b) * (1 - t / max);
         return (
           <g key={t}>
             <line className="grid-line" x1={pad.l} x2={width - pad.r} y1={y} y2={y} />
             <text className="axis-label" x={pad.l - 8} y={y + 4} textAnchor="end">
-              {format(max * t)}
+              {format(t)}
             </text>
           </g>
         );
@@ -133,7 +138,7 @@ export function StackedBars({ series: rawSeries, bucket, format = (v) => v, heig
   const buckets = useMemo(() => toBuckets(rawSeries && rawSeries.length ? rawSeries : []), [rawSeries]);
   const pad = compact ? { l: 0, r: 0, t: 6, b: 2 } : { l: 56, r: 8, t: 10, b: 24 };
   const totals = buckets.map((b) => series.reduce((acc, s) => acc + (b.values[s.name] || 0), 0));
-  const max = niceMax(Math.max(0, ...totals));
+  const { max, ticks } = niceScale(Math.max(0, ...totals));
   const plotH = height - pad.t - pad.b;
   const step = (width - pad.l - pad.r) / Math.max(1, buckets.length);
   const barW = Math.max(2, Math.min(28, step * 0.62));
@@ -147,7 +152,7 @@ export function StackedBars({ series: rawSeries, bucket, format = (v) => v, heig
         </div>
       ) : (
         <svg height={height} viewBox={`0 0 ${width} ${height}`} onMouseLeave={() => setHover(null)}>
-          {!compact && <Axes width={width} height={height} pad={pad} max={max} format={format} buckets={buckets} bucket={bucket} />}
+          {!compact && <Axes width={width} height={height} pad={pad} max={max} ticks={ticks} format={format} buckets={buckets} bucket={bucket} />}
           {buckets.map((b, i) => {
             const x = pad.l + step * i + (step - barW) / 2;
             let acc = 0;
@@ -210,7 +215,7 @@ export function AreaChart({ series: rawSeries, bucket, format = (v) => v, height
   const plotH = height - pad.t - pad.b;
   const step = (width - pad.l - pad.r) / Math.max(1, buckets.length);
   const values = buckets.map((b) => (stacked ? series.reduce((a, s) => a + (b.values[s.name] || 0), 0) : Math.max(0, ...series.map((s) => b.values[s.name] || 0))));
-  const max = niceMax(Math.max(0, ...values));
+  const { max, ticks } = niceScale(Math.max(0, ...values));
   const hasData = values.some((v) => v > 0);
   const xOf = (i) => pad.l + step * i + step / 2;
   const yOf = (v) => pad.t + plotH - (v / max) * plotH;
@@ -246,7 +251,7 @@ export function AreaChart({ series: rawSeries, bucket, format = (v) => v, height
             if (buckets[i]) setHover({ i, x: xOf(i), b: buckets[i] });
           }}
         >
-          <Axes width={width} height={height} pad={pad} max={max} format={format} buckets={buckets} bucket={bucket} />
+          <Axes width={width} height={height} pad={pad} max={max} ticks={ticks} format={format} buckets={buckets} bucket={bucket} />
           {paths.map((p) => (
             <g key={p.name}>
               <path d={p.area} fill={seriesColor(p.idx, p.name)} opacity={0.14} />
