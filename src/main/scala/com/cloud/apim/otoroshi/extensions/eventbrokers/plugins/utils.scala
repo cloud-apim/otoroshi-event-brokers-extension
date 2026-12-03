@@ -289,7 +289,8 @@ object PluginUtils {
           if (messages.isEmpty) Future.successful(Seq.empty[PublishResult])
           else {
             val batch = Future.fromTry(Try(client.publish(messages, opts))).flatten.recover { case NonFatal(e) => messages.map(_ => PublishResult.failed(e)) }
-            Traffic.of(env).map(_.publishing(client, scope, TrafficScope.topicOf(opts), messages.map(_.data.size.toLong).sum)(batch)).getOrElse(batch)
+            val described = valid.zip(messages).map((o, m) => EventFacts.of(o.event, m.data.size.toLong))
+            Traffic.of(env).map(_.publishing(client, scope, TrafficScope.topicOf(opts), described)(batch)).getOrElse(batch)
           }
         published.map { results =>
           val byEvent = valid.zip(results).iterator

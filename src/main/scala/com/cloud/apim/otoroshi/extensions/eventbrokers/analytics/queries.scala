@@ -58,6 +58,10 @@ object EventBrokersQueries {
     equal("topic", single(ctx, "topic")),
     equal("connection_id", single(ctx, "connection")),
     equal("broker", single(ctx, "broker")),
+    equal("event_type", single(ctx, "type")),
+    equal("content_type", single(ctx, "content_type")),
+    equal("access", single(ctx, "access")),
+    equal("webhook_id", single(ctx, "webhook")),
     in("connection_id", list(ctx, "connection_ids")),
     in("route_id", list(ctx, "route_ids"))
   )
@@ -75,6 +79,8 @@ object EventBrokersQueries {
   private def callsExtra(ctx: QueryContext): String = all(
     Some(s"$CallChannel IS NOT NULL"),
     equal(CallChannel, single(ctx, "channel")),
+    // the channels of a broker, say
+    in(CallChannel, list(ctx, "channels")),
     in("route_id", list(ctx, "route_ids"))
   )
 
@@ -86,9 +92,49 @@ object EventBrokersQueries {
   private val RouteIdsParam      = QueryParam("route_ids", "string", JsNull, "Only these routes (ids, comma separated)")
   private val TopNParam          = QueryParam("top_n", "int", JsNumber(10), "Maximum number of items returned")
 
-  private val trafficParams     = Seq(ChannelParam, TopicParam, ConnectionParam, BrokerParam, ConnectionIdsParam, RouteIdsParam)
+  private val TypeParam         = QueryParam("type", "string", JsNull, "Only one type of event")
+  private val ContentTypeParam  = QueryParam("content_type", "string", JsNull, "Only one content type (media type)")
+  private val AccessParam       = QueryParam("access", "string", JsNull, "Only one access: http, ndjson, sse, websocket, request, webhook, exporter, workflow, admin")
+  private val WebhookParam      = QueryParam("webhook", "string", JsNull, "Only one webhook (its id)")
+  private val ChannelsParam     = QueryParam("channels", "string", JsNull, "Only these channels (comma separated)")
+  private lazy val ByParam      = QueryParam("by", "string", JsString("channel"), s"What to break the traffic down by: ${Dimensions.keys.toSeq.sorted.mkString(", ")}")
+  private lazy val MeasureParam = QueryParam("measure", "string", JsString("moved"), s"What to count: ${Measures.keys.toSeq.sorted.mkString(", ")}")
+
+  private val trafficParams     = Seq(ChannelParam, TopicParam, ConnectionParam, BrokerParam, TypeParam, ContentTypeParam, AccessParam, WebhookParam, ConnectionIdsParam, RouteIdsParam)
   private val connectionsParams = Seq(ConnectionParam, BrokerParam, ConnectionIdsParam)
-  private val callsParams       = Seq(ChannelParam, RouteIdsParam)
+  private val callsParams       = Seq(ChannelParam, ChannelsParam, RouteIdsParam)
+
+  /** what the traffic can be broken down by: the column, and the one naming it */
+  val Dimensions: Map[String, (String, Option[String])] = Map(
+    "channel"      -> ("channel", None),
+    "topic"        -> ("topic", None),
+    "apikey"       -> ("apikey_id", Some("apikey_name")),
+    "connection"   -> ("connection_id", Some("connection_name")),
+    "broker"       -> ("broker", None),
+    "type"         -> ("event_type", None),
+    "content_type" -> ("content_type", None),
+    "access"       -> ("access", None),
+    "webhook"      -> ("webhook_id", Some("webhook_name")),
+    "node"         -> ("node_id", Some("node_name")),
+    "route"        -> ("route_id", Some("route_name"))
+  )
+
+  /** what a series counts */
+  val Measures: Map[String, String] = Map(
+    "moved"           -> "SUM(published + consumed)",
+    "published"       -> "SUM(published)",
+    "consumed"        -> "SUM(consumed)",
+    "refused"         -> "SUM(publish_failed)",
+    "acked"           -> "SUM(acked)",
+    "bytes"           -> "SUM(bytes_in + bytes_out)",
+    "delivered"       -> "SUM(delivered)",
+    "delivery_failed" -> "SUM(delivery_failed + dead_lettered)"
+  )
+
+  private def dimensionOf(ctx: QueryContext): (String, Option[String]) =
+    single(ctx, "by").flatMap(Dimensions.get).getOrElse(Dimensions("channel"))
+
+  private def measureOf(ctx: QueryContext): String = single(ctx, "measure").flatMap(Measures.get).getOrElse(Measures("moved"))
 
   private def traffic(ctx: QueryContext): String     = EventBrokersTrafficProjection.table(ctx.settings)
   private def connections(ctx: QueryContext): String = EventBrokersConnectionsProjection.table(ctx.settings)
@@ -174,6 +220,46 @@ object EventBrokersQueries {
     q("cloudapim_events_by_node", "Events by node", "Published and consumed, by Otoroshi node", AnalyticsShape.Pie, "pie", trafficParams)(ctx =>
       Sql.pie(traffic(ctx), "COALESCE(node_name, node_id)", "Events by node", Moved, trafficExtra())(ctx)
     ),
+    q("cloudapim_events_breakdown", "Traffic by…", "The traffic broken down by channel, topic, api key, connection, broker, type, content type, access, webhook, node or route (`by`)", AnalyticsShape.Table, "table", trafficParams ++ Seq(ByParam, TopNParam))(ctx => {
+      val (key, label) = dimensionOf(ctx)
+      Sql.breakdown(
+        traffic(ctx),
+        key,
+        label,
+        Seq(
+          ("published", "SUM(published)", false),
+          ("consumed", "SUM(consumed)", false),
+          ("refused", "SUM(publish_failed)", false),
+          ("acked", "SUM(acked)", false),
+          ("failure_rate", FailureRate, true),
+          ("latency_ms", LatencyAvg, true),
+          ("bytes_in", "SUM(bytes_in)", false),
+          ("bytes_out", "SUM(bytes_out)", false),
+          ("subscriptions", "SUM(subscriptions_opened)", false),
+          ("delivered", "SUM(delivered)", false),
+          ("delivery_retried", "SUM(delivery_retried)", false),
+          ("delivery_failed", "SUM(delivery_failed)", false),
+          ("dead_lettered", "SUM(dead_lettered)", false)
+        ),
+        // the subscriptions themselves have no type nor content type: they are not events
+        trafficExtra(if (key == "topic" || key == "connection_id" || key == "broker" || key == "node_id") "" else s"$key IS NOT NULL")
+      )(ctx)
+    }),
+    q("cloudapim_events_series_by", "Traffic over time by…", "The busiest channels, topics, api keys, ... (`by`) over time, counting what `measure` says", AnalyticsShape.Timeseries, "line", trafficParams ++ Seq(ByParam, MeasureParam, TopNParam))(ctx => {
+      val (key, label) = dimensionOf(ctx)
+      Sql.seriesByKey(traffic(ctx), label.map(l => s"COALESCE($l, $key)").getOrElse(key), measureOf(ctx), trafficExtra())(ctx)
+    }),
+    sum("delivered", "cloudapim_events_webhook_delivered_total", "Webhook deliveries", "Events the webhooks delivered to their endpoints"),
+    q("cloudapim_events_webhook_failed_total", "Webhook failures", "Events the webhooks gave up on (dead-lettered or not)", AnalyticsShape.Scalar, "metric", trafficParams)(ctx =>
+      Sql.scalar(traffic(ctx), "COALESCE(SUM(delivery_failed), 0)", "Webhook failures", trafficExtra())(ctx)
+    ),
+    q("cloudapim_events_webhook_deliveries_over_time", "Webhook deliveries over time", "Delivered, retried, given up and dead-lettered, over time", AnalyticsShape.Timeseries, "area", trafficParams)(ctx =>
+      Sql.series(
+        traffic(ctx),
+        Seq("delivered" -> "SUM(delivered)", "retried" -> "SUM(delivery_retried)", "failed" -> "SUM(delivery_failed)", "dead lettered" -> "SUM(dead_lettered)"),
+        trafficExtra()
+      )(ctx)
+    ),
     q("cloudapim_events_channels_table", "Channels", "Every channel of the events gateways: what it published, consumed, refused, and how fast", AnalyticsShape.Table, "table", trafficParams :+ TopNParam)(ctx =>
       Sql.table(
         traffic(ctx),
@@ -240,6 +326,29 @@ object EventBrokersQueries {
   // ------------------------------------------------------------------------------------------------
 
   val Calls: Seq[CatalogQuery] = Seq(
+    q("cloudapim_events_calls_total", "Calls", "Calls of the channels of events gateways", AnalyticsShape.Scalar, "metric", callsParams)(ctx =>
+      Sql.scalar(calls(ctx), "COUNT(*)", "Calls", callsExtra)(ctx)
+    ),
+    q("cloudapim_events_calls_errors_total", "Calls in error", "Calls of the channels of events gateways answered with an error", AnalyticsShape.Scalar, "metric", callsParams)(ctx =>
+      Sql.scalar(calls(ctx), "COUNT(*)", "Calls in error", c => s"${callsExtra(c)} AND status >= 400")(ctx)
+    ),
+    q("cloudapim_events_calls_over_time", "Calls over time", "Calls of the channels, and the ones in error, over time", AnalyticsShape.Timeseries, "area", callsParams)(ctx =>
+      Sql.series(calls(ctx), Seq("calls" -> "COUNT(*)", "errors" -> "COUNT(*) FILTER (WHERE status >= 400)"), callsExtra)(ctx)
+    ),
+    q("cloudapim_events_calls_duration_over_time", "Call duration over time (ms)", "How long the calls of the channels took: on average, and the 95th percentile", AnalyticsShape.Timeseries, "line", callsParams)(ctx =>
+      Sql.series(
+        calls(ctx),
+        Seq("average" -> "COALESCE(AVG(duration_ms), 0)", "p95" -> "COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms), 0)"),
+        callsExtra,
+        asDouble = true
+      )(ctx)
+    ),
+    q("cloudapim_events_calls_by_status", "Calls by status", "Calls of the channels, by http status", AnalyticsShape.Pie, "donut", callsParams)(ctx =>
+      Sql.pie(calls(ctx), "status::text", "Calls by status", "COUNT(*)", callsExtra)(ctx)
+    ),
+    q("cloudapim_events_calls_by_apikey", "Calls by api key", "Calls of the channels, by api key", AnalyticsShape.TopN, "bar", callsParams :+ TopNParam)(ctx =>
+      Sql.topN(calls(ctx), "apikey_id", "COUNT(*)", c => s"${callsExtra(c)} AND apikey_id IS NOT NULL")(ctx)
+    ),
     q("cloudapim_events_recent_calls", "Recent calls", "The latest calls of the channels of events gateways", AnalyticsShape.Table, "table", callsParams :+ TopNParam)(ctx =>
       Sql.latest(
         calls(ctx),

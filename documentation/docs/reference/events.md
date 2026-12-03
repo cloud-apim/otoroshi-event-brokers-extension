@@ -24,11 +24,20 @@ Sent each time a connection changes state on a node.
 ## EventBrokerTrafficReport
 
 Sent by each node every `traffic.report-interval` (30 seconds), for every route, channel, api key,
-connection and topic that moved during the window, or has a subscription open at its end. The api key is
-the one of the caller (none on a route without keys). The route and the channel
-are those of the plugin or the [events gateway](../routes/events-gateway.md) that served the traffic;
-none for the webhooks, the exporter, the workflow functions and the admin API. The topic is what the
+connection, topic, type, content type, access and webhook that moved during the window, or has a
+subscription open at its end. The api key is the one of the caller (none on a route without keys). The
+route and the channel are those of the plugin or the [events gateway](../routes/events-gateway.md) that
+served the traffic, or of the workspace of a webhook made in [Events Studio](../features/events-studio.md);
+none for the other webhooks, the exporter, the workflow functions and the admin API. The topic is what the
 call named (topic, queue, stream, address, routing key), none for the default of the connection.
+
+`type` and `content_type` are the type of the cloudevents and the media type of their data (no
+parameters), none for a subscription that did not deliver. Past 50 topics, or types, or content types, for
+a route, channel and connection in a window, the others count as `*`. `access` is how the events got in or
+out: `http` (a `POST`), `ndjson` (a `GET` reading json lines), `sse`, `websocket`, `request` (request reply),
+`webhook`, `exporter`, `workflow` or `admin` (the tryout routes of the admin API). `webhook` and
+`deliveries` are there for the events a webhook read: what it delivered, retried, gave up on and
+dead-lettered.
 
 ```json
 {
@@ -41,10 +50,12 @@ call named (topic, queue, stream, address, routing key), none for the default of
   "channel": "orders",
   "topic": "orders.v1",
   "apikey": { "clientId": "h1krf8sbqo955gww", "clientName": "billing service" },
+  "type": "com.shop.order.created", "content_type": "application/json", "access": "sse",
   "published": 120, "publish_failed": 0, "consumed": 118, "acked": 118,
   "bytes_in": 48211, "bytes_out": 47402,
   "publish": { "batches": 31, "ms_sum": 140, "ms_max": 22 },
-  "subscriptions": { "opened": 1, "open": 2 }
+  "subscriptions": { "opened": 1, "open": 2 },
+  "deliveries": { "delivered": 0, "retried": 0, "failed": 0, "dead_lettered": 0 }
 }
 ```
 

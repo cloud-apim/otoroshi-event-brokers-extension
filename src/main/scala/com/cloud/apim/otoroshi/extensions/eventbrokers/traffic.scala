@@ -44,10 +44,19 @@ final class TrafficCounters {
  * Where traffic happens, beyond its connection: the route serving it, the channel of an events gateway, and the api
  * key of the caller. Nothing for the webhooks, the reply listeners, the admin api and the integrations.
  */
-final case class TrafficScope(route: Option[String] = None, channel: Option[String] = None, apikey: Option[String] = None)
+final case class TrafficScope(
+    route: Option[String] = None,
+    channel: Option[String] = None,
+    apikey: Option[String] = None,
+    /** how the events are published or read: http, ndjson, sse, websocket, request, webhook, exporter, workflow, admin */
+    access: Option[String] = None,
+    /** the webhook the events are read for */
+    webhook: Option[String] = None
+)
 
 object TrafficScope {
   val none: TrafficScope                   = TrafficScope()
+  def access(how: String): TrafficScope    = TrafficScope(access = Some(how))
   def route(id: String): TrafficScope      = TrafficScope(Some(id))
 
   /** the options naming where a call publishes or reads: the first one said, the connection's default otherwise */
@@ -57,8 +66,30 @@ object TrafficScope {
     TopicOptions.iterator.flatMap(k => (opts \ k).asOpt[String].map(_.trim).filter(_.nonEmpty)).nextOption()
 }
 
-/** what a report is about: a route (or none), a channel (or none), an api key (or none), a connection and a topic (or its default) */
-final case class TrafficKey(route: Option[String], channel: Option[String], connection: String, topic: Option[String], apikey: Option[String] = None)
+/** what the reports know of an event: its type, its content type (the media type alone) and the size of its data */
+final case class EventFacts(eventType: Option[String], contentType: Option[String], bytes: Long)
+
+object EventFacts {
+  def of(event: CloudEvent, bytes: Long): EventFacts =
+    EventFacts(Some(event.`type`), event.datacontenttype.map(CloudEvent.mediaType).filter(_.nonEmpty), bytes)
+}
+
+/**
+ * what a report is about: a route (or none), a channel (or none), an api key (or none), a connection, a topic (or its
+ * default), how it is accessed, a webhook, and the type and the content type of the events (none for what is not an
+ * event: the subscriptions themselves)
+ */
+final case class TrafficKey(
+    route: Option[String],
+    channel: Option[String],
+    connection: String,
+    topic: Option[String],
+    apikey: Option[String] = None,
+    eventType: Option[String] = None,
+    contentType: Option[String] = None,
+    access: Option[String] = None,
+    webhook: Option[String] = None
+)
 
 /** what a report says of a key: what moved during the window, and the subscriptions open at its end */
 final case class TrafficDelta(
@@ -72,9 +103,13 @@ final case class TrafficDelta(
     publishMillis: Long,
     publishSlowest: Long,
     subscriptionsOpened: Long,
-    subscriptionsOpen: Long
+    subscriptionsOpen: Long,
+    delivered: Long = 0L,
+    deliveryRetried: Long = 0L,
+    deliveryFailed: Long = 0L,
+    deadLettered: Long = 0L
 ) {
-  def moved: Boolean = published + publishFailed + consumed + acked + subscriptionsOpened > 0
+  def moved: Boolean = published + publishFailed + consumed + acked + subscriptionsOpened + delivered + deliveryRetried + deliveryFailed + deadLettered > 0
 }
 
 /** what moved for one key since the last report */
@@ -91,6 +126,11 @@ final class TrafficWindow {
   val subscriptionsOpened = new AtomicLong(0L)
   /** not reset: what is open now */
   val subscriptionsOpen   = new AtomicLong(0L)
+  // the deliveries of a webhook
+  val delivered           = new AtomicLong(0L)
+  val deliveryRetried     = new AtomicLong(0L)
+  val deliveryFailed      = new AtomicLong(0L)
+  val deadLettered        = new AtomicLong(0L)
 
   def drain(): TrafficDelta = TrafficDelta(
     published = published.getAndSet(0L),
@@ -103,30 +143,46 @@ final class TrafficWindow {
     publishMillis = millis.getAndSet(0L),
     publishSlowest = slowest.getAndSet(0L),
     subscriptionsOpened = subscriptionsOpened.getAndSet(0L),
-    subscriptionsOpen = subscriptionsOpen.get()
+    subscriptionsOpen = subscriptionsOpen.get(),
+    delivered = delivered.getAndSet(0L),
+    deliveryRetried = deliveryRetried.getAndSet(0L),
+    deliveryFailed = deliveryFailed.getAndSet(0L),
+    deadLettered = deadLettered.getAndSet(0L)
   )
 }
 
 /**
- * The traffic of a node between two reports, by route, channel, connection and topic. A caller naming
- * topics must not grow it without bound: past `maxTopics` topics for a route, a channel and a
- * connection in a window, the others are counted under `*`.
+ * The traffic of a node between two reports, by route, channel, api key, connection, topic and type of event. A
+ * caller naming topics, or types, must not grow it without bound: past `maxTopics` topics (or types) for a route, a
+ * channel and a connection in a window, the others are counted under `*`.
  */
 final class TrafficReports(maxTopics: Int = 50) {
 
   private val windows = new TrieMap[TrafficKey, TrafficWindow]()
   private val topics  = new TrieMap[(Option[String], Option[String], String), TrieMap[String, Unit]]()
+  private val types   = new TrieMap[(Option[String], Option[String], String), TrieMap[String, Unit]]()
+  private val media   = new TrieMap[(Option[String], Option[String], String), TrieMap[String, Unit]]()
 
-  def key(scope: TrafficScope, connection: String, topic: Option[String]): TrafficKey = {
-    val capped = topic.map { t =>
-      val seen = topics.getOrElseUpdate((scope.route, scope.channel, connection), new TrieMap[String, Unit]())
-      if (seen.contains(t) || seen.size < maxTopics) {
-        seen.put(t, ())
-        t
-      } else "*"
-    }
-    TrafficKey(scope.route, scope.channel, connection, capped, scope.apikey)
+  private def capped(seen: TrieMap[(Option[String], Option[String], String), TrieMap[String, Unit]], scope: TrafficScope, connection: String)(value: String): String = {
+    val known = seen.getOrElseUpdate((scope.route, scope.channel, connection), new TrieMap[String, Unit]())
+    if (known.contains(value) || known.size < maxTopics) {
+      known.put(value, ())
+      value
+    } else "*"
   }
+
+  def key(scope: TrafficScope, connection: String, topic: Option[String], facts: Option[EventFacts] = None): TrafficKey =
+    TrafficKey(
+      route = scope.route,
+      channel = scope.channel,
+      connection = connection,
+      topic = topic.map(capped(topics, scope, connection)),
+      apikey = scope.apikey,
+      eventType = facts.flatMap(_.eventType).map(capped(types, scope, connection)),
+      contentType = facts.flatMap(_.contentType).map(capped(media, scope, connection)),
+      access = scope.access,
+      webhook = scope.webhook
+    )
 
   def window(key: TrafficKey): TrafficWindow = windows.getOrElseUpdate(key, new TrafficWindow())
 
@@ -136,6 +192,8 @@ final class TrafficReports(maxTopics: Int = 50) {
    */
   def drain(): Seq[(TrafficKey, TrafficDelta)] = {
     topics.clear()
+    types.clear()
+    media.clear()
     windows.toSeq.flatMap { (key, window) =>
       val delta = window.drain()
       if (!delta.moved && delta.subscriptionsOpen <= 0) {
@@ -165,7 +223,13 @@ final class Traffic(env: Env, maxTopics: Int = 50) {
 
   private def metrics(f: => Unit): Unit = if (env.metricsEnabled) Try(f)
 
-  def published(connection: String, scope: TrafficScope, topic: Option[String], ok: Long, failed: Long, took: Long, bytes: Long): Unit = {
+  /**
+   * a batch published: one result per event, and the type and the size of each event when they are known. A batch
+   * of several types counts its latency for each of them
+   */
+  def published(connection: String, scope: TrafficScope, topic: Option[String], results: Seq[PublishResult], events: Seq[EventFacts], took: Long): Unit = {
+    val ok     = results.count(_.published).toLong
+    val failed = results.count(!_.published).toLong
     of(connection, scope).foreach { (name, counters) =>
       counters.publishedBatch(ok, failed, took)
       metrics {
@@ -174,14 +238,16 @@ final class Traffic(env: Env, maxTopics: Int = 50) {
         env.metrics.timerUpdate(s"$name.publish", took, TimeUnit.MILLISECONDS)
       }
     }
-    val window = reports.window(reports.key(scope, connection, topic))
-    window.published.addAndGet(ok)
-    window.publishFailed.addAndGet(failed)
-    window.bytesIn.addAndGet(bytes)
-    window.batches.incrementAndGet()
-    window.millis.addAndGet(took)
-    window.slowest.accumulateAndGet(took, math.max)
-    ()
+    val described = results.zipAll(events, PublishResult.failed(new RuntimeException("no result")), EventFacts(None, None, 0L)).take(results.size)
+    described.groupBy((_, facts) => (facts.eventType, facts.contentType)).foreach { (_, group) =>
+      val window = reports.window(reports.key(scope, connection, topic, Some(group.head._2)))
+      window.published.addAndGet(group.count(_._1.published).toLong)
+      window.publishFailed.addAndGet(group.count(!_._1.published).toLong)
+      window.bytesIn.addAndGet(group.map(_._2.bytes).sum)
+      window.batches.incrementAndGet()
+      window.millis.addAndGet(took)
+      window.slowest.accumulateAndGet(took, math.max)
+    }
   }
 
   private def consumed(connection: String, scope: TrafficScope, window: TrafficWindow, bytes: Long): Unit = {
@@ -220,10 +286,13 @@ final class Traffic(env: Env, maxTopics: Int = 50) {
     // time: a report may have forgotten an idle one (never one with this subscription open)
     val key        = reports.key(scope, connection, topic)
     def window()   = reports.window(key)
+    val kind       = client.config.kind
     source
       .map { received =>
-        consumed(connection, scope, window(), received.message.data.size.toLong)
-        new ReceivedEvent(received.message, () => received.ack().map(_ => acked(connection, scope, window()))(using ExecutionContext.parasitic))
+        // the type the caller gets: the one of the cloudevent the binding of the broker reads
+        val typed = reports.key(scope, connection, topic, Try(EventFacts.of(CloudEventBindings.fromMessage(received.message, kind), received.message.data.size.toLong)).toOption)
+        consumed(connection, scope, reports.window(typed), received.message.data.size.toLong)
+        new ReceivedEvent(received.message, () => received.ack().map(_ => acked(connection, scope, reports.window(typed)))(using ExecutionContext.parasitic))
       }
       .mapMaterializedValue { mat =>
         subscriptions(connection, scope, window(), 1L)
@@ -235,14 +304,27 @@ final class Traffic(env: Env, maxTopics: Int = 50) {
       }
   }
 
-  /** counts a batch published: one result per event */
-  def publishing(client: EventBrokerClient, scope: TrafficScope, topic: Option[String] = None, bytes: Long = 0L)(batch: => Future[Seq[PublishResult]])(using
-      ec: ExecutionContext
-  ): Future[Seq[PublishResult]] = {
+  /** counts a batch published: one result per event; `events` what is known of each, in order, when it is */
+  def publishing(client: EventBrokerClient, scope: TrafficScope, topic: Option[String] = None, events: Seq[EventFacts] = Seq.empty)(
+      batch: => Future[Seq[PublishResult]]
+  )(using ec: ExecutionContext): Future[Seq[PublishResult]] = {
     val start = System.currentTimeMillis()
     batch.andThen { case scala.util.Success(results) =>
-      published(client.config.id, scope, topic, results.count(_.published).toLong, results.count(!_.published).toLong, System.currentTimeMillis() - start, bytes)
+      published(client.config.id, scope, topic, results, events, System.currentTimeMillis() - start)
     }
+  }
+
+  /** what happened to an event a webhook delivers: `delivered`, `retried`, `failed` or `dead_lettered` */
+  def delivery(connection: String, scope: TrafficScope, topic: Option[String], event: CloudEvent, outcome: String): Unit = {
+    val window = reports.window(reports.key(scope, connection, topic, Some(EventFacts.of(event, event.data.map(_.size.toLong).getOrElse(0L)))))
+    outcome match {
+      case "delivered"     => window.delivered.incrementAndGet()
+      case "retried"       => window.deliveryRetried.incrementAndGet()
+      case "failed"        => window.deliveryFailed.incrementAndGet()
+      case "dead_lettered" => window.deadLettered.incrementAndGet()
+      case _               => 0L
+    }
+    ()
   }
 
   def connectionJson(id: String): JsObject = connections.get(id).map(_.json).getOrElse(new TrafficCounters().json)

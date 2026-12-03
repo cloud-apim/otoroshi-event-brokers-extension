@@ -121,6 +121,7 @@ final case class EventBrokerTrafficReport(
     route: Option[NgRoute],
     connection: Option[EventBrokerConnection],
     apikey: Option[otoroshi.models.ApiKey],
+    webhook: Option[EventBrokerWebhook],
     from: Long,
     to: Long,
     env: Env
@@ -150,6 +151,12 @@ final case class EventBrokerTrafficReport(
     "connection"    -> connection.map(connectionJson).getOrElse(Json.obj("id" -> key.connection)),
     "channel"       -> key.channel,
     "topic"         -> key.topic,
+    // the type and the content type of the events (none for the subscriptions themselves)
+    "type"          -> key.eventType,
+    "content_type"  -> key.contentType,
+    // how the events were published or read: http, ndjson, sse, websocket, request, webhook, exporter, workflow, admin
+    "access"        -> key.access,
+    "webhook"       -> key.webhook.map(id => Json.obj("id" -> id) ++ webhook.map(w => Json.obj("name" -> w.name)).getOrElse(Json.obj())),
     // the api key of the callers: the consumers of an event api
     "apikey"        -> key.apikey.map(id => Json.obj("clientId" -> id) ++ apikey.map(k => Json.obj("clientName" -> k.clientName)).getOrElse(Json.obj())),
     "published"     -> delta.published,
@@ -159,6 +166,7 @@ final case class EventBrokerTrafficReport(
     "bytes_in"      -> delta.bytesIn,
     "bytes_out"     -> delta.bytesOut,
     "publish"       -> Json.obj("batches" -> delta.publishBatches, "ms_sum" -> delta.publishMillis, "ms_max" -> delta.publishSlowest),
-    "subscriptions" -> Json.obj("opened" -> delta.subscriptionsOpened, "open" -> delta.subscriptionsOpen)
+    "subscriptions" -> Json.obj("opened" -> delta.subscriptionsOpened, "open" -> delta.subscriptionsOpen),
+    "deliveries"    -> Json.obj("delivered" -> delta.delivered, "retried" -> delta.deliveryRetried, "failed" -> delta.deliveryFailed, "dead_lettered" -> delta.deadLettered)
   )
 }

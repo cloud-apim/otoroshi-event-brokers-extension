@@ -18,6 +18,22 @@ class TrafficReportsSuite extends munit.FunSuite {
     assertEquals(reports.drain().map(d => (d._1.apikey, d._2.published)).toSet, Set[(Option[String], Long)](Some("k1") -> 1L, None -> 2L))
   }
 
+  test("the type, the content type, the access and the webhook are dimensions of the reports, types and content types capped") {
+    val reports = new TrafficReports(maxTopics = 1)
+    val scope2  = scope.copy(access = Some("sse"), webhook = Some("w1"))
+    val key     = reports.key(scope2, "c1", None, Some(EventFacts(Some("order.created"), Some("application/json"), 10)))
+    assertEquals((key.eventType, key.contentType, key.access, key.webhook), (Some("order.created"), Some("application/json"), Some("sse"), Some("w1")))
+    assertEquals(reports.key(scope2, "c1", None, Some(EventFacts(Some("order.paid"), Some("text/plain"), 1))).eventType, Some("*"))
+    assertEquals(reports.key(scope2, "c1", None, Some(EventFacts(Some("order.paid"), Some("text/plain"), 1))).contentType, Some("*"))
+    // the subscriptions themselves are not events
+    assertEquals(reports.key(scope2, "c1", None).eventType, None)
+  }
+
+  test("what the binding of a cloudevent says of its content type: its media type alone") {
+    val event = CloudEvent.generated("/s", "t").copy(datacontenttype = Some("Application/JSON; charset=utf-8"))
+    assertEquals(EventFacts.of(event, 3), EventFacts(Some("t"), Some("application/json"), 3))
+  }
+
   test("a window says what moved since the last drain, then starts again") {
     val reports = new TrafficReports()
     val window  = reports.window(reports.key(scope, "c1", Some("orders.v1")))
@@ -88,6 +104,12 @@ class TrafficReportsSuite extends munit.FunSuite {
     val keyed   = names.zipWithIndex.map((n, i) => n -> withKey.getValue(i)).toMap
     assertEquals(keyed("apikey_id"), "k1")
     assertEquals(keyed("apikey_name"), "billing")
+    val full    = EventBrokersTrafficProjection.toTuple(
+      AnalyticsSamples.traffic(id = "r4", eventType = Some("order.created"), contentType = Some("application/json"), access = Some("sse"), webhook = Some("w1" -> "crm"), deliveries = (5, 2, 1, 1))
+    )
+    val all     = names.zipWithIndex.map((n, i) => n -> full.getValue(i)).toMap
+    assertEquals((all("event_type"), all("content_type"), all("access"), all("webhook_id"), all("webhook_name")), ("order.created", "application/json", "sse", "w1", "crm"))
+    assertEquals((all("delivered"), all("delivery_retried"), all("delivery_failed"), all("dead_lettered")), (java.lang.Long.valueOf(5), java.lang.Long.valueOf(2), java.lang.Long.valueOf(1), java.lang.Long.valueOf(1)))
     assert(EventBrokersTrafficProjection.accepts(AnalyticsSamples.traffic(id = "r1")))
     assert(!EventBrokersTrafficProjection.accepts(AnalyticsSamples.connection("x", "connected")))
   }
@@ -141,7 +163,12 @@ object AnalyticsSamples {
       open: Long = 2,
       node: String = "node-1",
       at: Long = now,
-      apikey: Option[(String, String)] = None
+      apikey: Option[(String, String)] = None,
+      eventType: Option[String] = None,
+      contentType: Option[String] = None,
+      access: Option[String] = None,
+      webhook: Option[(String, String)] = None,
+      deliveries: (Long, Long, Long, Long) = (0L, 0L, 0L, 0L)
   ): JsObject = Json.obj(
     "@id"            -> id,
     "@timestamp"     -> at,
@@ -155,6 +182,11 @@ object AnalyticsSamples {
     "channel"        -> channel,
     "topic"          -> topic,
     "apikey"         -> apikey.map((id, name) => Json.obj("clientId" -> id, "clientName" -> name)),
+    "type"           -> eventType,
+    "content_type"   -> contentType,
+    "access"         -> access,
+    "webhook"        -> webhook.map((id, name) => Json.obj("id" -> id, "name" -> name)),
+    "deliveries"     -> Json.obj("delivered" -> deliveries._1, "retried" -> deliveries._2, "failed" -> deliveries._3, "dead_lettered" -> deliveries._4),
     "published"      -> published,
     "publish_failed" -> failed,
     "consumed"       -> consumed,

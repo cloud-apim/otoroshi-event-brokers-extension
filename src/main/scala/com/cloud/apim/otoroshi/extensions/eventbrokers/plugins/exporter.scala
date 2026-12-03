@@ -34,7 +34,7 @@ class EventBrokersDataExporter extends CustomDataExporter {
     else if (events.isEmpty) Future.successful(ExportResult.ExportResultSuccess)
     else
       // raw: the event alone, as the data of a message without attributes
-      Integrations.publish(connection, cloudEvents, options, raw).map {
+      Integrations.publish(connection, cloudEvents, options, raw, access = "exporter").map {
         case Left(error)    => ExportResult.ExportResultFailure(error)
         case Right(results) =>
           results.find(r => !(r \ "published").asOpt[Boolean].contains(true)) match {

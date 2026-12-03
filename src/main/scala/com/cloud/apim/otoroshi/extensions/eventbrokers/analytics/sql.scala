@@ -102,6 +102,28 @@ object Sql {
     }
   }
 
+  /**
+   * the traffic broken down by `key`, with the column naming it when there is one: one row per key, the figures of
+   * `columns` (name, expression, isDouble), busiest first
+   */
+  def breakdown(table: String, key: String, label: Option[String], columns: Seq[(String, String, Boolean)], extra: QueryContext => String)(ctx: QueryContext): Future[QueryResult] = {
+    given ExecutionContext = ctx.ec
+    val (where, vals)      = FilterSql.whereClause(ctx.filters)
+    val select             = (Seq(s"$key AS key", s"${label.map(l => s"MAX($l)").getOrElse("NULL")} AS label") ++ columns.map { case (n, e, _) => s"$e AS $n" }).mkString(", ")
+    val sql                =
+      s"SELECT $select FROM $table${and(where, extra(ctx))} GROUP BY $key ORDER BY SUM(published + consumed + delivered) DESC NULLS LAST LIMIT ${limit(ctx, 50)}"
+    QueryHelpers.runSelect(ctx.pool, sql, vals).map { rows =>
+      val items = rows.map { r =>
+        val k = QueryHelpers.optString(r, 0)
+        JsObject(
+          Seq("key" -> k.map(JsString.apply).getOrElse(JsNull), "label" -> JsString(QueryHelpers.optString(r, 1).orElse(k).getOrElse("(default)"))) ++
+            columns.zipWithIndex.map { case ((n, _, d), i) => n -> (number(r, i + 2, d): JsValue) }
+        )
+      }
+      QueryResult(AnalyticsShape.Table, Json.obj("items" -> JsArray(items)), JsArray(items))
+    }
+  }
+
   /** values over time, empty buckets filled: one expression is a `points` series, several are named `series` */
   def series(table: String, aggregates: Seq[(String, String)], extra: QueryContext => String, asDouble: Boolean = false)(ctx: QueryContext): Future[QueryResult] = {
     given ExecutionContext = ctx.ec

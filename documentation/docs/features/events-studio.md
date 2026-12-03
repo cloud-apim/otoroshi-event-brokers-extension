@@ -36,11 +36,25 @@ and changed, from the backoffice too.
 
 - **Overview**: the base URL, the three steps to a working API, the numbers of the last 24 hours, a quickstart.
 - **API**: every endpoint of every channel with its snippets (curl, JavaScript, Python), and the AsyncAPI document.
-- **Activity**: published, consumed, refused, latency, open subscriptions, the busiest channels, topics and
-  api keys, over a period, for every consumer or narrowed to one api key (its calls, its errors, what it
-  published and consumed: the usage button of the API Keys page). Without the user analytics, the live
-  counters of the node.
-- **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the brokers.
+- **Activity**: what went through the API, one tab per theme. **Overview** (published, consumed, refused,
+  latency, open subscriptions, the busiest api keys, channels and topics), **Consumers** (by api key),
+  **Channels**, **Brokers** (by connection, kind and Otoroshi node, outages, changes of state), **Topics**,
+  **Events** (by type of cloudevent and by content type), **Access** (how events got in and out: http
+  `POST`, json lines, server-sent events, websocket, request reply, webhooks, exporter, workflows, admin
+  api), **Webhooks** (read, delivered, retried, given up, dead-lettered) and **Calls** (the http calls of
+  the channels: status, duration, by channel and api key). The api key, the channel and the broker are
+  picked above the tabs; a click on a row of a breakdown narrows every tab to it (a topic, a type, a
+  content type, an access, a webhook), each filter shown as a chip that removes it. The usage button of
+  the API Keys page opens the activity of its key. Without the user analytics, the live counters of the
+  node.
+- **Logs**: the latest calls of the channels, the ones answered with an error, the changes of state of the
+  brokers, narrowed to an api key, a channel or a broker (its channels, for the calls).
+
+Activity and Logs share the toolbar of the other studios: a period (a preset, or from a date and time to
+another), a reload button with the time of the data shown, an automatic reload (every 10 seconds to every
+5 minutes, remembered in the browser with the period) and **Export CSV** (the activity broken down by any
+dimension, or bucket by bucket; the logs shown). The filters live in the url: a view can be linked to as it
+is.
 - **Console**: publish an event, follow a channel live (server-sent events), peek at what it holds without
   acking anything, send a request and read its reply. The console calls the events gateway of the route,
   in process, for the signed-in user: the options and the policy of the channels apply, the scopes of the

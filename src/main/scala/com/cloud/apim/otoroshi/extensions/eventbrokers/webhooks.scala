@@ -236,6 +236,20 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
 
   private def metric(name: String): Unit = Try(env.metrics.counterInc(s"cloud-apim.event-brokers.webhooks.${webhook.id}.$name"))
 
+  /**
+   * where its traffic is counted: as a webhook, and, for a webhook of an Events Studio workspace, on the route and the
+   * channel of the workspace it reads
+   */
+  private lazy val scope: TrafficScope = TrafficScope(
+    route = webhook.metadata.get("events_studio_workspace").map(ws => s"route_events_studio_$ws"),
+    channel = webhook.metadata.get("events_studio_channel"),
+    access = Some("webhook"),
+    webhook = Some(webhook.id)
+  )
+
+  private def counted(event: CloudEvent, outcome: String): Unit =
+    Traffic.of(env).foreach(_.delivery(webhook.connection, scope, TrafficScope.topicOf(webhook.subscription), event, outcome))
+
   /** the options of the subscription, with what a webhook needs by default */
   private def options(connection: EventBrokerConnection, client: EventBrokerClient): JsObject = {
     val asked    = webhook.subscription
@@ -263,12 +277,14 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
           delivered.incrementAndGet()
           lastDelivery.set(Some(System.currentTimeMillis()))
           metric("delivered")
+          counted(event, "delivered")
           Future.unit
         case DeliveryOutcome.Refused(status, body)                              => givenUp(event, n, s"the endpoint refused it with $status: $body")
         case DeliveryOutcome.Failed(reason, _) if n >= webhook.retry.maxAttempts => givenUp(event, n, reason)
         case DeliveryOutcome.Failed(reason, retryAfter)                         =>
           retried.incrementAndGet()
           metric("retried")
+          counted(event, "retried")
           val wait = retryAfter.filter(_ > backoff(n)).getOrElse(backoff(n))
           org.apache.pekko.pattern.after(wait)(attempt(n + 1))(using env.otoroshiActorSystem)
       }
@@ -279,6 +295,7 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
   private def givenUp(event: CloudEvent, attempts: Int, reason: String): Future[Unit] = {
     failed.incrementAndGet()
     metric("failed")
+    counted(event, "failed")
     error(s"could not deliver event '${event.id}' after $attempts attempt(s): $reason")
     val failure = event.copy(extensions = event.extensions ++ Map(
       "webhookid"       -> JsString(webhook.id),
@@ -302,6 +319,7 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
                 case None        =>
                   deadLettered.incrementAndGet()
                   metric("dead_lettered")
+                  counted(event, "dead_lettered")
                 case Some(issue) => EventBrokerWebhookDeliveryFailedAlert(webhook, event, attempts, s"$reason (and the dead letters refused it: $issue)", env).toAnalytics()
               })
               .recover { case NonFatal(e) =>
@@ -334,7 +352,7 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
                   .flatten
                   .map { events =>
                     lease.releasing(
-                      Traffic.of(env).map(_.watch(client, TrafficScope.none)(events)).getOrElse(events).mapAsync(webhook.maxInFlight) { received =>
+                      Traffic.of(env).map(_.watch(client, scope, TrafficScope.topicOf(webhook.subscription))(events)).getOrElse(events).mapAsync(webhook.maxInFlight) { received =>
                         deliver(CloudEventBindings.fromMessage(received.message, client.config.kind)).flatMap(_ => received.ack())
                       }
                     )

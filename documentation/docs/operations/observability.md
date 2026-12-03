@@ -42,8 +42,10 @@ events. Webhooks, the exporter, the workflow functions and request reply count o
 ## History and dashboards
 
 Every `traffic.report-interval` (30 seconds), each node sends an `EventBrokerTrafficReport` for every
-route, channel, api key, connection and topic that moved: what was published, refused, consumed and acked,
-the bytes, how long the broker took, the subscriptions opened and open ([reference](../reference/events.md#eventbrokertrafficreport)).
+route, channel, api key, connection, topic, type and content type of event, access (http, json lines,
+server-sent events, websocket, ...) and webhook that moved: what was published, refused, consumed and
+acked, the bytes, how long the broker took, the subscriptions opened and open, what the webhooks delivered
+([reference](../reference/events.md#eventbrokertrafficreport)).
 
 With Otoroshi's user analytics (an analytics exporter to PostgreSQL), the extension keeps them, and
 the changes of state of the connections, in two tables of its own:
@@ -57,7 +59,8 @@ Its queries (`cloudapim_events_*`) show up in the widget wizard of the dashboard
 The api key of the callers is the `apikey_id` of the rows: the api key filter of the dashboards narrows
 the traffic to one consumer.
 They take the filters of every query (period, route, tenant, ...) and parameters of their own:
-`channel`, `topic`, `connection`, `broker`, `connection_ids` and `route_ids`.
+`channel`, `topic`, `connection`, `broker`, `type`, `content_type`, `access`, `webhook`, `connection_ids`
+and `route_ids` (the calls: `channel`, `channels`, a comma separated list, and `route_ids`).
 
 | Queries | |
 |---|---|
@@ -68,7 +71,10 @@ They take the filters of every query (period, route, tenant, ...) and parameters
 | `cloudapim_events_by_channel_over_time`, `_by_topic_over_time` | the busiest channels and topics, over time |
 | `cloudapim_events_top_channels`, `_top_topics`, `_top_routes`, `_top_apikeys`, `_by_connection`, `_by_broker`, `_by_node`, `_channels_table`, `_topics_table` | rankings |
 | `cloudapim_events_connection_outages_total`, `_connection_outages_over_time`, `_outages_by_connection`, `_connection_changes` | the outages of the connections |
-| `cloudapim_events_recent_calls`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events |
+| `cloudapim_events_breakdown` (`by`) | one row per value of a dimension, with every figure: `channel`, `topic`, `apikey`, `connection`, `broker`, `type`, `content_type`, `access`, `webhook`, `node`, `route` |
+| `cloudapim_events_series_by` (`by`, `measure`) | a measure over time, one series per value of a dimension: `moved` (published and consumed), `published`, `consumed`, `refused`, `acked`, `bytes`, `delivered`, `delivery_failed` |
+| `cloudapim_events_webhook_delivered_total`, `_webhook_failed_total`, `_webhook_deliveries_over_time` | the deliveries of the webhooks |
+| `cloudapim_events_recent_calls`, `_calls_total`, `_calls_errors_total`, `_calls_over_time`, `_calls_duration_over_time`, `_calls_by_status`, `_calls_by_apikey`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events |
 
 Once an analytics exporter is active, the **Event Brokers - Overview** dashboard is installed: an
 ordinary user dashboard, free to change (a version nobody changed follows the newer versions of the

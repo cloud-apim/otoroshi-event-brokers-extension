@@ -74,9 +74,10 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   is implemented by kafka and redis streams
 - **analytics/** - what the user analytics keep and answer: the projections of the traffic reports and of
   the connection state changes (projections.scala), the `cloudapim_events_*` queries (queries.scala, on
-  the sql blocks of sql.scala, every one with `channel`, `topic`, `connection`, `broker`,
-  `connection_ids`, `route_ids` parameters, values inlined only when they match `Literal`) and the
-  seeded dashboard (dashboards.scala)
+  the sql blocks of sql.scala, every one with `channel`, `topic`, `connection`, `broker`, `type`,
+  `content_type`, `access`, `webhook`, `connection_ids`, `route_ids` parameters, values inlined only when
+  they match `Literal`; `cloudapim_events_breakdown` and `_series_by` take any of the `Dimensions`) and
+  the seeded dashboard (dashboards.scala)
 - **replies.scala** - `ReplyListeners`: one reply subscription per connection and destination on each
   node, for the request reply plugin (`plugins/reply.scala`)
 - **events.scala** - `EventBrokerConnectionEvent` (each state change) and

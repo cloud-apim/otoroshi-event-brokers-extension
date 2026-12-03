@@ -9,6 +9,7 @@ import otoroshi.next.models.{NgPluginInstance, NgPluginInstanceConfig, NgRoute}
 import otoroshi.next.plugins.{ApikeyCalls, NgApikeyCallsConfig}
 import otoroshi.next.plugins.api.NgPluginHelper
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.*
+import com.cloud.apim.otoroshi.extensions.eventbrokers.CloudEvent
 import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.{EventBrokersConnectionsProjection, EventBrokersTrafficProjection}
 import play.api.libs.json.*
 
@@ -237,6 +238,12 @@ class EventsGatewaySuite extends BrokerSuite {
     assertEquals((report \ "channel").asOpt[String], Some("orders"))
     assertEquals((report \ "connection" \ "id").asOpt[String], Some(streams))
     assertEquals((report \ "connection" \ "broker").asOpt[String], Some("redis"))
+    // the events published over http, with their type and their content type
+    assertEquals((report \ "access").asOpt[String], Some("http"))
+    assertEquals((report \ "type").asOpt[String], Some(CloudEvent.DefaultType))
+    assertEquals((report \ "content_type").asOpt[String], Some("application/json"))
+    // and consumed as ndjson
+    assert(reports.exists(r => (r \ "access").asOpt[String].contains("ndjson") && (r \ "consumed").as[Long] > 0), reports.toString)
     assertEquals((report \ "route" \ "name").asOpt[String], Some(route.name))
     assert((report \ "topic").asOpt[String].exists(_.startsWith("stream-")), report.toString)
     assert(EventBrokersTrafficProjection.accepts(report))

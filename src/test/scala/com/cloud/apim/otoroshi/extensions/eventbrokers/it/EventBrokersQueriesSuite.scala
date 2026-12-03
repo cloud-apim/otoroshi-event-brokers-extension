@@ -58,10 +58,10 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
   private val redis = Json.obj("id" -> "c2", "name" -> "Cache", "broker" -> "redis", "_loc" -> Json.obj("tenant" -> "acme", "teams" -> Json.arr("red")))
 
   private val reports = Seq(
-    traffic("r1", published = 10, consumed = 7, failed = 1, open = 2, node = "node-1", apikey = Some("k1" -> "billing")),
-    traffic("r2", published = 5, consumed = 0, failed = 0, open = 1, node = "node-2"),
+    traffic("r1", published = 10, consumed = 7, failed = 1, open = 2, node = "node-1", apikey = Some("k1" -> "billing"), eventType = Some("order.created"), contentType = Some("application/json"), access = Some("http")),
+    traffic("r2", published = 5, consumed = 0, failed = 0, open = 1, node = "node-2", eventType = Some("order.paid"), contentType = Some("text/plain"), access = Some("websocket")),
     traffic("r3", channel = Some("payments"), topic = Some("payments.v1"), published = 20, consumed = 20, failed = 0, open = 0),
-    traffic("r4", route = false, channel = None, topic = Some("webhooks-in"), connection = redis, published = 0, consumed = 3, failed = 0, open = 0)
+    traffic("r4", route = false, channel = None, topic = Some("webhooks-in"), connection = redis, published = 0, consumed = 3, failed = 0, open = 0, access = Some("webhook"), webhook = Some("w1" -> "crm"), deliveries = (2, 1, 1, 0))
   )
 
   override def beforeAll(): Unit = if (!munitIgnore) {
@@ -126,8 +126,9 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
       Json.obj(),
       Json.obj("channel" -> "orders", "topic" -> "orders.v1", "connection" -> "c1", "broker" -> "kafka", "top_n" -> 3),
       Json.obj("connection_ids" -> Json.arr("c1", "c2"), "route_ids" -> "route_1,route_2"),
-      Json.obj("connection_ids" -> Json.arr(), "channel" -> "x' OR '1'='1")
-    )
+      Json.obj("connection_ids" -> Json.arr(), "channel" -> "x' OR '1'='1"),
+      Json.obj("type" -> "order.created", "content_type" -> "application/json", "access" -> "sse", "webhook" -> "w1", "channels" -> "orders,payments", "measure" -> "consumed")
+    ) ++ EventBrokersQueries.Dimensions.keys.toSeq.sorted.map(by => Json.obj("by" -> by)) ++ EventBrokersQueries.Measures.keys.toSeq.map(m => Json.obj("measure" -> m, "by" -> "type"))
     for {
       query <- EventBrokersQueries.all
       f     <- filters
@@ -171,6 +172,35 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
     val ts    = (run("cloudapim_events_traffic_over_time").data \ "series").as[Seq[JsValue]]
     assertEquals(ts.map(s => (s \ "name").as[String]), Seq("published", "consumed", "refused"))
     assertEquals(ts.map(s => (s \ "points").as[Seq[JsValue]].map(p => (p \ "value").as[Long]).sum), Seq(35L, 30L, 1L))
+  }
+
+  test("broken down by every dimension, over time by any") {
+    def rows(by: String) = items(run("cloudapim_events_breakdown", params = Json.obj("by" -> by)))
+    assertEquals(rows("type").map(i => ((i \ "key").as[String], (i \ "published").as[Long])), Seq("order.created" -> 10L, "order.paid" -> 5L))
+    assertEquals(rows("content_type").map(i => (i \ "key").as[String]).toSet, Set("application/json", "text/plain"))
+    assertEquals(rows("access").map(i => (i \ "key").as[String]).toSet, Set("http", "websocket", "webhook"))
+    assertEquals(rows("apikey").map(i => ((i \ "key").as[String], (i \ "label").as[String])), Seq("k1" -> "billing"))
+    assertEquals(rows("connection").map(i => (i \ "label").as[String]).toSet, Set("Main kafka", "Cache"))
+    val hooks = rows("webhook")
+    assertEquals(hooks.map(i => ((i \ "label").as[String], (i \ "delivered").as[Long], (i \ "delivery_failed").as[Long])), Seq(("crm", 2L, 1L)))
+    assertEquals(rows("channel").map(i => (i \ "key").as[String]), Seq("payments", "orders"))
+    // a topic without a name is the default of its connection, and still a row
+    assert(rows("topic").exists(i => (i \ "key").as[String] == "webhooks-in"))
+    val series = (run("cloudapim_events_series_by", params = Json.obj("by" -> "apikey", "measure" -> "published")).data \ "series").as[Seq[JsValue]]
+    assertEquals(series.map(s => (s \ "name").as[String]), Seq("billing"))
+    assertEquals(value(run("cloudapim_events_published_total", params = Json.obj("type" -> "order.paid"))), 5.0)
+    assertEquals(value(run("cloudapim_events_published_total", params = Json.obj("access" -> "http"))), 10.0)
+    assertEquals(value(run("cloudapim_events_webhook_delivered_total")), 2.0)
+    assertEquals(value(run("cloudapim_events_webhook_failed_total")), 1.0)
+  }
+
+  test("the calls of the channels: totals, errors, over time, by status, by api key, narrowed to channels") {
+    assertEquals(value(run("cloudapim_events_calls_total")), 3.0)
+    assertEquals(value(run("cloudapim_events_calls_errors_total")), 1.0)
+    assertEquals(value(run("cloudapim_events_calls_total", params = Json.obj("channels" -> "payments"))), 1.0)
+    assertEquals(items(run("cloudapim_events_calls_by_status")).map(i => (i \ "key").as[String]).toSet, Set("200", "403"))
+    val over = (run("cloudapim_events_calls_over_time").data \ "series").as[Seq[JsValue]]
+    assertEquals(over.map(s => (s \ "points").as[Seq[JsValue]].map(p => (p \ "value").as[Long]).sum), Seq(3L, 1L))
   }
 
   test("the consumers: narrowed to an api key, ranked by api key") {

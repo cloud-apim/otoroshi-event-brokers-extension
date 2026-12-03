@@ -59,7 +59,7 @@ object ConnectionTryout {
             case Right(lease) =>
               lease.releasing(
                 PluginUtils
-                  .publishAll(lease.client, Source(events.toList).map(e => Right(Outgoing(e))), options(request))
+                  .publishAll(lease.client, Source(events.toList).map(e => Right(Outgoing(e))), options(request), TrafficScope.access("admin"))
                   .runWith(Sink.seq)
                   .map(results => Results.Ok(Json.obj("results" -> results)))
               )
@@ -89,7 +89,7 @@ object ConnectionTryout {
           (client.config.kind == EventBrokerConnectionKind.Artemis && anycast))
         val opts    = (asked - "delivery") ++ Json.obj("delivery" -> (if (keep) "at-least-once" else "at-most-once"))
         lease.releasing(
-          PluginUtils.subscribe(client, opts).flatMap {
+          PluginUtils.subscribe(client, opts, scope = TrafficScope.access("admin")).flatMap {
             case Left(error)   => error.asResult()
             case Right(events) =>
               events

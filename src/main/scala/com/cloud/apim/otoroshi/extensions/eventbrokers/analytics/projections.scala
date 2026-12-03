@@ -87,9 +87,10 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
   override def table(settings: UserAnalyticsExporterSettings): String = settings.prefixedTable(Suffix)
 
   private val columns = Seq(
-    "node_id", "node_name", "connection_id", "connection_name", "broker", "channel", "topic", "apikey_name", "window_ms",
+    "node_id", "node_name", "connection_id", "connection_name", "broker", "channel", "topic", "apikey_name", "event_type", "content_type", "access", "webhook_id", "webhook_name", "window_ms",
     "published", "publish_failed", "consumed", "acked", "bytes_in", "bytes_out",
-    "publish_batches", "publish_ms_sum", "publish_ms_max", "subscriptions_opened", "subscriptions_open"
+    "publish_batches", "publish_ms_sum", "publish_ms_max", "subscriptions_opened", "subscriptions_open",
+    "delivered", "delivery_retried", "delivery_failed", "dead_lettered"
   )
 
   override def createTableSql(settings: UserAnalyticsExporterSettings): String = create(
@@ -102,6 +103,11 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
       |  channel              TEXT,
       |  topic                TEXT,
       |  apikey_name          TEXT,
+      |  event_type           TEXT,
+      |  content_type         TEXT,
+      |  access               TEXT,
+      |  webhook_id           TEXT,
+      |  webhook_name         TEXT,
       |  window_ms            BIGINT      NOT NULL DEFAULT 0,
       |  published            BIGINT      NOT NULL DEFAULT 0,
       |  publish_failed       BIGINT      NOT NULL DEFAULT 0,
@@ -113,14 +119,20 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
       |  publish_ms_sum       BIGINT      NOT NULL DEFAULT 0,
       |  publish_ms_max       BIGINT      NOT NULL DEFAULT 0,
       |  subscriptions_opened BIGINT      NOT NULL DEFAULT 0,
-      |  subscriptions_open   BIGINT      NOT NULL DEFAULT 0""".stripMargin
+      |  subscriptions_open   BIGINT      NOT NULL DEFAULT 0,
+      |  delivered            BIGINT      NOT NULL DEFAULT 0,
+      |  delivery_retried     BIGINT      NOT NULL DEFAULT 0,
+      |  delivery_failed      BIGINT      NOT NULL DEFAULT 0,
+      |  dead_lettered        BIGINT      NOT NULL DEFAULT 0""".stripMargin
   )
 
   override def indexStatements(settings: UserAnalyticsExporterSettings): Seq[String] = {
     val t      = table(settings)
     val prefix = indexPrefix(settings, "cebt")
     // a table created before the api keys were counted gets their name
-    Seq(s"ALTER TABLE $t ADD COLUMN IF NOT EXISTS apikey_name TEXT;") ++ AnalyticsProjection.commonIndexes(t, prefix) ++ Seq(
+    (Seq("apikey_name", "event_type", "content_type", "access", "webhook_id", "webhook_name").map(c => s"ALTER TABLE $t ADD COLUMN IF NOT EXISTS $c TEXT;") ++
+      Seq("delivered", "delivery_retried", "delivery_failed", "dead_lettered").map(c => s"ALTER TABLE $t ADD COLUMN IF NOT EXISTS $c BIGINT NOT NULL DEFAULT 0;")) ++
+      AnalyticsProjection.commonIndexes(t, prefix) ++ Seq(
       s"CREATE INDEX IF NOT EXISTS idx_${prefix}_connection_ts ON $t (connection_id, ts DESC);",
       s"CREATE INDEX IF NOT EXISTS idx_${prefix}_channel_ts ON $t (route_id, channel, ts DESC) WHERE channel IS NOT NULL;"
     )
@@ -138,9 +150,15 @@ object EventBrokersTrafficProjection extends AnalyticsProjection {
     tuple.addValue(str(event, "channel").orNull)
     tuple.addValue(str(event, "topic").orNull)
     tuple.addValue(str(event, "apikey.clientName").orNull)
+    tuple.addValue(str(event, "type").orNull)
+    tuple.addValue(str(event, "content_type").orNull)
+    tuple.addValue(str(event, "access").orNull)
+    tuple.addValue(str(event, "webhook.id").orNull)
+    tuple.addValue(str(event, "webhook.name").orNull)
     Seq(
       "window.duration_ms", "published", "publish_failed", "consumed", "acked", "bytes_in", "bytes_out",
-      "publish.batches", "publish.ms_sum", "publish.ms_max", "subscriptions.opened", "subscriptions.open"
+      "publish.batches", "publish.ms_sum", "publish.ms_max", "subscriptions.opened", "subscriptions.open",
+      "deliveries.delivered", "deliveries.retried", "deliveries.failed", "deliveries.dead_lettered"
     ).foreach(p => addLong(tuple, long(event, p)))
     tuple
   }

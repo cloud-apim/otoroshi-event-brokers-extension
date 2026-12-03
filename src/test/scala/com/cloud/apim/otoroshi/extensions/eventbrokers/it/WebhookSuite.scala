@@ -55,6 +55,12 @@ class WebhookSuite extends BrokerSuite {
       assert(got.forall(d => d.header("X-Event-Brokers-Webhook").contains(id) && d.header("X-Tenant").contains("acme")), got.toString)
       assert(got.forall(d => d.header("X-Event-Brokers-Signature").contains(hmac("s3cr3t", d.body))), got.toString)
       eventually("counted")((Gateway.admin(s"/api/extensions/cloud-apim/event-brokers/webhooks/$id/_status").get().map(_.json \ "delivered").awaited.asOpt[Long]).contains(3L))
+      // and reported to the analytics: what it consumed, what it delivered, as a webhook
+      def reported = Gateway.events.toArray.toSeq.collect {
+        case e: JsObject if (e \ "@type").asOpt[String].contains("EventBrokerTrafficReport") && (e \ "webhook" \ "id").asOpt[String].contains(id) => e
+      }
+      eventually("the deliveries reported")(reported.map(r => (r \ "deliveries" \ "delivered").as[Long]).sum >= 3 && reported.map(r => (r \ "consumed").as[Long]).sum >= 3)
+      assert(reported.forall(r => (r \ "access").asOpt[String].contains("webhook")), reported.toString)
     } finally {
       Gateway.deleteWebhook(id)
       target.stop()

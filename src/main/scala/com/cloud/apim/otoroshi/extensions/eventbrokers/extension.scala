@@ -85,7 +85,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
     val now   = System.currentTimeMillis()
     val from  = lastTrafficReport.getAndSet(now)
     traffic.reports.drain().foreach { (key, delta) =>
-      EventBrokerTrafficReport(key, delta, key.route.flatMap(env.proxyState.route), states.connection(key.connection), key.apikey.flatMap(env.proxyState.apikey), from, now, env).toAnalytics()
+      EventBrokerTrafficReport(key, delta, key.route.flatMap(env.proxyState.route), states.connection(key.connection), key.apikey.flatMap(env.proxyState.apikey), key.webhook.flatMap(states.webhook), from, now, env).toAnalytics()
     }
   }
 
