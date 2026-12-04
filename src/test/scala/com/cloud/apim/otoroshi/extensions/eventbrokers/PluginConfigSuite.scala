@@ -34,6 +34,13 @@ class PluginConfigSuite extends munit.FunSuite {
     assertEquals(CallOptions.check(config, Map("group" -> "g", "from" -> "earliest")), Some("the caller cannot set 'from', 'group'"))
   }
 
+  test("the options shaping the stream are whole numbers: anything else is the call's mistake") {
+    assertEquals(CallOptions.malformed(Map("take" -> "10", "drop" -> " 2 ", "duration" -> "3000", "format" -> "raw")), None)
+    assertEquals(CallOptions.malformed(Map("take" -> "lots")), Some("take is a number of events, not 'lots'"))
+    assertEquals(CallOptions.malformed(Map("duration" -> "3s")), Some("duration is a number of milliseconds, not '3s'"))
+    assertEquals(CallOptions.malformed(Map("drop" -> "-1")), Some("drop is a number of events, not '-1'"))
+  }
+
   test("what the route allows, the caller may set; * allows everything") {
     assertEquals(CallOptions.check(EventBrokerPluginConfig("c1", allowedOverrides = Seq("topic")), Map("topic" -> "t")), None)
     assertEquals(CallOptions.check(EventBrokerPluginConfig("c1", allowedOverrides = Seq("*")), Map("group" -> "g", "offset_from" -> "3")), None)

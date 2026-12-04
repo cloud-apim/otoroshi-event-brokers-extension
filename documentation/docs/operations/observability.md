@@ -74,7 +74,12 @@ and `route_ids` (the calls: `channel`, `channels`, a comma separated list, and `
 | `cloudapim_events_breakdown` (`by`) | one row per value of a dimension, with every figure: `channel`, `topic`, `apikey`, `connection`, `broker`, `type`, `content_type`, `access`, `webhook`, `node`, `route` |
 | `cloudapim_events_series_by` (`by`, `measure`) | a measure over time, one series per value of a dimension: `moved` (published and consumed), `published`, `consumed`, `refused`, `acked`, `bytes`, `delivered`, `delivery_failed` |
 | `cloudapim_events_webhook_delivered_total`, `_webhook_failed_total`, `_webhook_deliveries_over_time` | the deliveries of the webhooks |
-| `cloudapim_events_recent_calls`, `_calls_total`, `_calls_errors_total`, `_calls_over_time`, `_calls_duration_over_time`, `_calls_by_status`, `_calls_by_apikey`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events |
+| `cloudapim_events_recent_calls`, `_calls_total`, `_calls_errors_total`, `_calls_over_time`, `_calls_duration_over_time`, `_calls_by_status`, `_calls_by_apikey`, `_calls_by_channel`, `_calls_errors_by_channel` | the calls of the events gateways, from the gateway events; `_recent_calls` says why a call was refused (`error`) |
+
+What a plugin of the extension refuses (a 400, a 403, a 404, a broker that is down) is answered as the response of
+the call, its reason in the `gwError` of its gateway event (`err` set): Otoroshi sends no gateway event for the error
+of a plugin, and the call would be missing from the analytics. The caller gets the same status, headers and body.
+A websocket refused before it is opened has no gateway event.
 
 Once an analytics exporter is active, the **Event Brokers - Overview** dashboard is installed: an
 ordinary user dashboard, free to change (a version nobody changed follows the newer versions of the

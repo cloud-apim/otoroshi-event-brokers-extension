@@ -87,7 +87,14 @@ class EventsGateway extends NgBackendCall with NgWebsocketBackendPlugin {
   private def eventsMethods(channel: GatewayChannel): String =
     (Option.when(channel.offers(ChannelOperation.Subscribe))("GET") ++ Option.when(channel.offers(ChannelOperation.Publish))("POST")).mkString(", ")
 
+  // what the gateway refuses goes out as a response, so the call has its gateway event (see `PluginUtils.answered`)
   override def callBackend(ctx: NgbBackendCallContext, delegates: () => Future[Either[NgProxyEngineError, BackendCallResponse]])(using
+      env: Env,
+      ec: ExecutionContext,
+      mat: Materializer
+  ): Future[Either[NgProxyEngineError, BackendCallResponse]] = PluginUtils.answering(ctx.attrs)(serve(ctx))
+
+  private def serve(ctx: NgbBackendCallContext)(using
       env: Env,
       ec: ExecutionContext,
       mat: Materializer

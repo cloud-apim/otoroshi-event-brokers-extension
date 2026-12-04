@@ -126,6 +126,31 @@ class EventsGatewaySuite extends BrokerSuite {
     assert(why.contains("'stream'"), why)
   }
 
+  test("a call the gateway refuses is in the analytics: its gateway event, an error with its reason") {
+    val apikeys   = NgPluginInstance(plugin = NgPluginHelper.pluginId[ApikeyCalls], config = NgPluginInstanceConfig(NgApikeyCallsConfig().json.as[JsObject]))
+    val route     = gateway(Seq(channel("orders", log())), before = Seq(apikeys))
+    val readerKey = Gateway.createApikey(route, Map("event_brokers_scopes" -> "orders:subscribe"))
+    val reader    = Gateway.basicAuth(readerKey)
+    val (notFound, body, _) = call(route, HttpMethods.GET, "/channels/nope/events", headers = Seq(reader))
+    assertEquals(notFound, 404, body)
+    assert(body.contains("channel_not_found"), body)
+    assertEquals(call(route, HttpMethods.POST, "/channels/orders/events", Json.stringify(message(0, "x")), Seq(reader))._1, 403)
+    // a stream option that is not a number is the call's mistake, not a failure of the gateway
+    val (malformed, why, _) = call(route, HttpMethods.GET, "/channels/orders/events" + opts("take" -> "lots"), headers = Seq(reader))
+    assertEquals(malformed, 400, why)
+    assert(why.contains("take is a number of events, not 'lots'"), why)
+    def refused = Gateway.events.toArray.toSeq.collect {
+      case e: JsObject if (e \ "@type").asOpt[String].contains("GatewayEvent") && (e \ "@serviceId").asOpt[String].contains(route.id) && (e \ "status").asOpt[Int].exists(_ >= 400) => e
+    }
+    eventually("the gateway events of the refused calls")(refused.size >= 3)
+    val byStatus = refused.map(e => (e \ "status").as[Int] -> e).toMap
+    assertEquals(byStatus.keySet, Set(400, 403, 404))
+    assert(refused.forall(e => (e \ "err").asOpt[Boolean].contains(true)), refused.toString)
+    assertEquals((byStatus(404) \ "gwError").asOpt[String], Some("no channel 'nope'"))
+    assertEquals((byStatus(403) \ "gwError").asOpt[String], Some("the api key cannot publish on 'orders'"))
+    assertEquals((byStatus(403) \ "identity" \ "identity").asOpt[String], Some(readerKey._1))
+  }
+
   test("api keys narrowed to some channels and operations by their scopes") {
     val apikeys     = NgPluginInstance(plugin = NgPluginHelper.pluginId[ApikeyCalls], config = NgPluginInstanceConfig(NgApikeyCallsConfig().json.as[JsObject]))
     val run         = uniq("run")

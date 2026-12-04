@@ -357,6 +357,8 @@ object EventBrokersQueries {
           "channel"     -> CallChannel,
           "url"         -> "raw->>'url'",
           "status"      -> "status",
+          // why it was refused, when it was (see `PluginUtils.answered`)
+          "error"       -> "raw->>'gwError'",
           "duration_ms" -> "duration_ms",
           "apikey"      -> "apikey_id",
           "from"        -> "from_ip"

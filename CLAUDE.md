@@ -119,7 +119,9 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   (`EventBrokerPluginConfig`: `options` fixed by the route and evaluated with the expression language,
   `allowed_overrides`, `allowed_topics`), `CallOptions` (the policy: a caller option not allowed is a
   400, caller values are never evaluated, per-event routing is checked too), `subscriptionSpec`
-  (options to `SubscriptionSpec`), `subscribe`, `handOver` and `publishAll` (batches of 100 / 10 ms).
+  (options to `SubscriptionSpec`), `subscribe`, `handOver` and `publishAll` (batches of 100 / 10 ms), and
+  `answering`, which every `callBackend` goes through: what a plugin refuses goes out as a response, its reason in
+  `GwErrorKey`, or otoroshi sends no gateway event for the call and it is missing from the analytics.
   serving.scala holds `InFlight`, the client acks of the websocket (`acks=client`, `max_in_flight`).
   Test routes allow every option (`Gateway.everythingAllowed`); `PolicySuite` tests the policy
 - **studio/** - Events Studio: `EventsStudio` (studio.scala: the page, its assets, the bootstrap, the

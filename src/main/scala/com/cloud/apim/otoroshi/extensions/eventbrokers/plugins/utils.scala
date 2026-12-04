@@ -2,15 +2,18 @@ package com.cloud.apim.otoroshi.extensions.eventbrokers.plugins
 
 import com.cloud.apim.otoroshi.extensions.eventbrokers.*
 import org.apache.pekko.stream.scaladsl.Source
-import otoroshi.next.plugins.api.{NgPluginConfig, NgPluginHttpRequest}
+import otoroshi.gateway.GwError
+import otoroshi.next.plugins.api.{BackendCallResponse, NgPluginConfig, NgPluginHttpRequest, NgPluginHttpResponse}
 import otoroshi.next.proxy.NgProxyEngineError
+import otoroshi.utils.TypedMap
+import play.api.http.HttpEntity
 import play.api.libs.json.{Format, JsError, JsObject, JsResult, JsString, JsSuccess, JsValue, Json}
-import play.api.mvc.Results
+import play.api.mvc.{Result, Results}
 import otoroshi.utils.syntax.implicits._
 
 import otoroshi.env.Env
 
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, DurationLong}
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 import scala.util.{Failure, Success, Try}
@@ -133,6 +136,15 @@ object CallOptions {
     query ++ headers
   }
 
+  /** the options shaping the stream a caller gets, and what they count */
+  private val StreamOptions: Seq[(String, String)] = Seq("drop" -> "a number of events", "take" -> "a number of events", "duration" -> "a number of milliseconds")
+
+  /** a stream option that is not a whole number: the call's mistake (a 400), not a failure of the gateway */
+  def malformed(opts: Map[String, String]): Option[String] =
+    StreamOptions.collectFirst {
+      case (option, what) if opts.get(option).exists(v => !v.trim.toLongOption.exists(_ >= 0)) => s"$option is $what, not '${opts(option)}'"
+    }
+
   /**
    * the options of the call: what the route fixes (its expressions evaluated against the call), then
    * what the caller may change. the caller's values are never evaluated
@@ -143,7 +155,8 @@ object CallOptions {
     val fixed = config.options.view.mapValues(v => otoroshi.el.GlobalExpressionLanguage.apply(v, attrs, env)).toMap
     // onlyAllowed: keeps what this configuration allows, when another one may allow the rest
     val asked = CallOptions.asked(config, request).filter((k, _) => !onlyAllowed || allows(config, k))
-    check(config, asked).toLeft(JsObject((fixed ++ asked).view.mapValues(JsString(_)).toMap))
+    val options = fixed ++ asked
+    check(config, asked).orElse(malformed(options)).toLeft(JsObject(options.view.mapValues(JsString(_)).toMap))
   }
 }
 
@@ -197,6 +210,45 @@ object PluginUtils {
 
   def badRequest(message: String): NgProxyEngineError =
     NgProxyEngineError.NgResultProxyEngineError(Results.BadRequest(Json.obj("error" -> "bad_request", "error_description" -> message)))
+
+  /**
+   * what a plugin refuses (a 400, a 403, a channel it does not know, a broker that is down) goes out as the response
+   * of the backend, its error in the attributes of the call: otoroshi renders the error of a plugin without the
+   * gateway event of the call, which would be missing from the analytics (the calls and the errors of the logs of
+   * Events Studio). The caller gets the same status, headers and body
+   */
+  def answered(attrs: TypedMap)(result: Either[NgProxyEngineError, BackendCallResponse]): Either[NgProxyEngineError, BackendCallResponse] =
+    result match {
+      case Left(NgProxyEngineError.NgResultProxyEngineError(error)) =>
+        attrs.put(otoroshi.plugins.Keys.GwErrorKey -> GwError(descriptionOf(error)))
+        Right(BackendCallResponse(NgPluginHttpResponse.fromResult(error), None))
+      case other                                                    => other
+    }
+
+  /** what a plugin serves, its refusals answered (see `answered`), and what fails unexpectedly a 500 of its own */
+  def answering(attrs: TypedMap)(call: => Future[Either[NgProxyEngineError, BackendCallResponse]])(using
+      ec: ExecutionContext
+  ): Future[Either[NgProxyEngineError, BackendCallResponse]] =
+    Future
+      .fromTry(Try(call))
+      .flatten
+      .recover { case NonFatal(e) =>
+        logger.error("a call could not be served", e)
+        Left(
+          NgProxyEngineError.NgResultProxyEngineError(
+            Results.InternalServerError(Json.obj("error" -> "internal_server_error", "error_description" -> "the call could not be served"))
+          )
+        )
+      }
+      .map(answered(attrs))
+
+  /** the `error_description` of an error, as the gateway event of the call says it */
+  private def descriptionOf(error: Result): String =
+    (error.body match {
+      case HttpEntity.Strict(data, _) =>
+        Try(Json.parse(data.toArray)).toOption.flatMap(json => json.select("error_description").asOpt[String].orElse(json.select("error").asOpt[String]))
+      case _                          => None
+    }).getOrElse(s"answered ${error.header.status}")
 
   /**
    * what the call asks to subscribe to:
@@ -314,8 +366,9 @@ object PluginUtils {
 extension [Out, Mat](source: Source[Out, Mat]) {
   def withStreamOptions(opts: JsObject): Source[Out, Mat] = {
     source
-      .applyOnWithOpt(opts.select("drop").asOpt[String].map(_.toLong))((s, drop) => s.drop(drop))
-      .applyOnWithOpt(opts.select("take").asOpt[String].map(_.toLong))((s, limit) => s.take(limit))
-      .applyOnWithOpt(opts.select("duration").asOpt[String].map(_.toInt.millis))((s, duration) => s.takeWithin(duration))
+      // checked when the call is read (`CallOptions.malformed`): what is not a number here is left out, never thrown
+      .applyOnWithOpt(opts.select("drop").asOpt[String].flatMap(_.trim.toLongOption))((s, drop) => s.drop(drop))
+      .applyOnWithOpt(opts.select("take").asOpt[String].flatMap(_.trim.toLongOption))((s, limit) => s.take(limit))
+      .applyOnWithOpt(opts.select("duration").asOpt[String].flatMap(_.trim.toLongOption))((s, duration) => s.takeWithin(duration.millis))
   }
 }

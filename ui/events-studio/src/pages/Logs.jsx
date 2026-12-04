@@ -14,7 +14,10 @@ const LIMIT = 200;
 
 const pathOf = (url) => String(url || '').replace(/^https?:\/\/[^/]+/, '');
 
-function Calls({ items, keyName, onApikey, onChannel }) {
+// why a call was answered with an error, as its gateway event says it (`—`: nothing)
+const reasonOf = (c) => (c.error && c.error !== '—' ? c.error : '');
+
+function Calls({ items, keyName, onApikey, onChannel, reasons = false }) {
   return (
     <div className="card flush">
       <div className="table-wrap">
@@ -25,6 +28,7 @@ function Calls({ items, keyName, onApikey, onChannel }) {
               <th>Call</th>
               <th>Channel</th>
               <th>Status</th>
+              {reasons && <th>Error</th>}
               <th>Duration</th>
               <th>Api key</th>
               <th>From</th>
@@ -33,7 +37,7 @@ function Calls({ items, keyName, onApikey, onChannel }) {
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td colSpan={7} className="faint">
+                <td colSpan={reasons ? 8 : 7} className="faint">
                   No call over this period.
                 </td>
               </tr>
@@ -53,9 +57,14 @@ function Calls({ items, keyName, onApikey, onChannel }) {
                     c.channel
                   )}
                 </td>
-                <td>
+                <td title={reasonOf(c) || undefined}>
                   <Badge kind={Number(c.status) >= 400 ? 'negative' : 'positive'}>{c.status}</Badge>
                 </td>
+                {reasons && (
+                  <td className="small truncate" style={{ maxWidth: 320 }} title={reasonOf(c)}>
+                    {reasonOf(c)}
+                  </td>
+                )}
                 <td className="small">{c.duration_ms} ms</td>
                 <td className="small">
                   {c.apikey && c.apikey !== '—' ? (
@@ -204,6 +213,7 @@ export function LogsPage() {
             { label: 'path', value: (r) => pathOf(r.url) },
             { label: 'channel', value: (r) => r.channel },
             { label: 'status', value: (r) => Number(r.status) || r.status },
+            { label: 'error', value: reasonOf },
             { label: 'duration_ms', value: (r) => Number(r.duration_ms) || 0 },
             { label: 'apikey', value: (r) => (r.apikey === '—' ? '' : r.apikey) },
             { label: 'apikey_name', value: (r) => keyName(r.apikey) || '' },
@@ -270,7 +280,7 @@ export function LogsPage() {
           />
           <div style={{ marginTop: 14 }}>
             {tab === 'calls' && <Calls items={d.calls} keyName={keyName} onApikey={(v) => setQuery({ apikey: v })} onChannel={(v) => setQuery({ channel: v })} />}
-            {tab === 'errors' && <Calls items={d.errors} keyName={keyName} onApikey={(v) => setQuery({ apikey: v })} onChannel={(v) => setQuery({ channel: v })} />}
+            {tab === 'errors' && <Calls items={d.errors} reasons keyName={keyName} onApikey={(v) => setQuery({ apikey: v })} onChannel={(v) => setQuery({ channel: v })} />}
             {tab === 'states' && <States items={d.states} />}
           </div>
         </>

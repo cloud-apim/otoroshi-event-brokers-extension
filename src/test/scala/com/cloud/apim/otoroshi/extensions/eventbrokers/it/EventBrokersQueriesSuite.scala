@@ -94,7 +94,7 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
     ).foreach { (id, route, method, url, status) =>
       exec(
         s"INSERT INTO ${AnalyticsSchema.fullTable(settings)} (id, ts, tenant, route_id, method, status, err, duration_ms, raw) VALUES ($$1, $$2, 'acme', $$3, $$4, $$5, $$6, 12, $$7::text::jsonb)",
-        VertxTuple.of(id, OffsetDateTime.ofInstant(Instant.ofEpochMilli(now), ZoneOffset.UTC), route, method, Short.box(status.toShort), Boolean.box(status >= 400), Json.stringify(Json.obj("url" -> url)))
+        VertxTuple.of(id, OffsetDateTime.ofInstant(Instant.ofEpochMilli(now), ZoneOffset.UTC), route, method, Short.box(status.toShort), Boolean.box(status >= 400), Json.stringify(Json.obj("url" -> url) ++ (if (status >= 400) Json.obj("gwError" -> "the api key cannot publish on 'payments'") else Json.obj())))
       )
     }
   }
@@ -230,6 +230,8 @@ class EventBrokersQueriesSuite extends munit.FunSuite {
   test("the calls of the events gateways, by channel") {
     val calls = items(run("cloudapim_events_recent_calls"))
     assertEquals(calls.size, 3)
+    // why a call was refused, from its gateway event
+    assertEquals(calls.map(c => ((c \ "channel").as[String], (c \ "error").as[String])).toSet, Set("orders" -> "—", "payments" -> "the api key cannot publish on 'payments'"))
     assertEquals(items(run("cloudapim_events_recent_calls", params = Json.obj("channel" -> "orders"))).size, 2)
     assertEquals(items(run("cloudapim_events_calls_by_channel")).map(i => ((i \ "key").as[String], (i \ "value").as[Long])), Seq("orders" -> 2L, "payments" -> 1L))
     assertEquals(items(run("cloudapim_events_calls_errors_by_channel")).map(i => (i \ "key").as[String]), Seq("payments"))

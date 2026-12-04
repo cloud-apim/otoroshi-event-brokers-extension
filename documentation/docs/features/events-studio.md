@@ -76,7 +76,9 @@ analytics, the live counters of the node.
 ### Logs
 
 The latest calls of the channels, the ones answered with an error, the changes of state of the brokers,
-narrowed to an api key, a channel or a broker (its channels, for the calls).
+narrowed to an api key, a channel or a broker (its channels, for the calls). A call the gateway refuses is
+there with its reason: a channel it does not know, an operation a key may not do, an option a caller may not
+set or that is not a number, a broker that is down. A websocket refused before it is opened is not.
 
 ![The logs of a workspace](./img/events-studio/logs.jpg)
 

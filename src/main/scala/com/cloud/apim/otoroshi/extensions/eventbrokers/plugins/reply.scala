@@ -1,6 +1,6 @@
 package otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins
 
-import com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.{EventBrokerPluginConfig, Serving}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.{EventBrokerPluginConfig, PluginUtils, Serving}
 import org.apache.pekko.stream.Materializer
 import otoroshi.env.Env
 import otoroshi.next.plugins.api.*
@@ -33,6 +33,6 @@ class HttpEventsRequestReply extends NgBackendCall {
       mat: Materializer
   ): Future[Either[NgProxyEngineError, BackendCallResponse]] = {
     val config = ctx.cachedConfig(internalName)(EventBrokerPluginConfig.format).getOrElse(EventBrokerPluginConfig.default)
-    Serving.requestReply(config, ctx.request, ctx.route, ctx.attrs)
+    PluginUtils.answering(ctx.attrs)(Serving.requestReply(config, ctx.request, ctx.route, ctx.attrs))
   }
 }
