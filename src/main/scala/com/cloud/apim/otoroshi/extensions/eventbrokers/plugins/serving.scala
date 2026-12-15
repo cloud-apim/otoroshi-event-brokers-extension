@@ -67,7 +67,12 @@ object Serving {
             case Right(events) =>
               // where an event says it goes is under the same rules as the options of the caller
               val allowed = events.map(_.flatMap(o => CallOptions.check(config, o.routing).toLeft(o)))
-              val results = PluginUtils.publishAll(lease.client, allowed, opts, scopeOf(route, channel, attrs, "http")).map(result => s"${result.stringify}\n".byteString)
+              // each event within the quota of the events published of the caller, when a plugin of the route says one
+              val counted = allowed.mapAsync(1) {
+                case Right(o) => MessageQuota.take(attrs, MessageQuota.Direction.Published).map(_.toLeft(o))
+                case left     => Future.successful(left)
+              }
+              val results = PluginUtils.publishAll(lease.client, counted, opts, scopeOf(route, channel, attrs, "http")).map(result => s"${result.stringify}\n".byteString)
               answer(Results.Ok.chunked(lease.releasing(results)).as("application/x-ndjson"))
           }
         }
@@ -91,7 +96,7 @@ object Serving {
                 lease.release()
                 Left(error)
               case Right(events) =>
-                val lines  = PluginUtils.handOver(events)(r => Output.ndjson(CloudEventBindings.fromMessage(r.message, kind), format)).withStreamOptions(opts)
+                val lines  = PluginUtils.handOver(MessageQuota.limit(attrs, events))(r => Output.ndjson(CloudEventBindings.fromMessage(r.message, kind), format)).withStreamOptions(opts)
                 // an empty line from time to time, when asked: keeps idle proxies from cutting the stream
                 val source = opts.select("heartbeat").asOpt[String].flatMap(_.toLongOption).filter(_ > 0) match {
                   case Some(every) => lines.keepAlive(every.millis, () => ByteString("\n"))
@@ -126,7 +131,7 @@ object Serving {
                 Left(error)
               case Right(events) =>
                 val resumed   = lastEventId.flatMap(SseIds.read(kind, _)).getOrElse(Map.empty)
-                val framed    = events.statefulMap(() => resumed)(
+                val framed    = MessageQuota.limit(attrs, events).statefulMap(() => resumed)(
                   (positions, received) => {
                     val event = CloudEventBindings.fromMessage(received.message, kind)
                     val next  = SseIds.position(kind, received.message).map(positions + _).getOrElse(positions)
@@ -195,7 +200,11 @@ object Serving {
                   case Some(Left(why))       =>
                     lease.release()
                     Future.successful(Left(PluginUtils.badRequest(why)))
-                  case Some(Right(outgoing)) =>
+                  case Some(Right(outgoing)) => MessageQuota.take(attrs, MessageQuota.Direction.Published).flatMap {
+                   case Some(reason) =>
+                    lease.release()
+                    Future.successful(Left(error(429, "quota_exceeded", reason)))
+                   case None =>
                     val correlationId = UUID.randomUUID().toString
                     val event         = outgoing.event.copy(extensions = outgoing.event.extensions ++ Map("correlationid" -> JsString(correlationId), "replyto" -> JsString(replyTo)))
                     // the fields of the brokers that have them
@@ -222,6 +231,7 @@ object Serving {
                         case e: java.util.concurrent.TimeoutException => Left(error(504, "no_reply", e.getMessage))
                         case NonFatal(e)                              => Left(error(502, "request_reply_error", ConnectionManager.describe(e)))
                       }
+                  }
                 }
             }
         }
@@ -275,7 +285,7 @@ object Serving {
                   releaseAll()
                   PluginUtils.badRequest(error).leftf
                 case (Right(optsIn), Right(optsOut)) =>
-                  session(route, scopeOf(route, channel, attrs, "websocket"), in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll())
+                  session(route, scopeOf(route, channel, attrs, "websocket"), in.getOrElse(EventBrokerPluginConfig.default), leaseIn, leaseOut, optsIn, optsOut, () => releaseAll(), attrs)
               }
             }
         }
@@ -307,7 +317,9 @@ object Serving {
       leaseOut: Option[ClientLease],
       optsIn: JsObject,
       optsOut: JsObject,
-      releaseAll: () => Unit
+      releaseAll: () => Unit,
+      // the attributes of the call: the quotas of its events (MessageQuota)
+      attrs: TypedMap
   )(using env: Env, ec: ExecutionContext): Future[Either[NgProxyEngineError, Flow[Message, Message, ?]]] = {
     given Materializer           = env.otoroshiMaterializer
     val contentTypeOpt           = optsIn.select("content-type").asOpt[String]
@@ -326,7 +338,8 @@ object Serving {
           case Left(error)   => Future.successful(Left(PluginUtils.badRequest(error)))
           case Right(format) =>
             val kind = lease.client.config.kind
-            PluginUtils.subscribe(lease.client, optsOut, scope = scope).map(_.map { received =>
+            PluginUtils.subscribe(lease.client, optsOut, scope = scope).map(_.map { subscribed =>
+              val received = MessageQuota.limit(attrs, subscribed)
               val frames =
                 if (clientAcks)
                   received.mapAsync(1) { r =>
@@ -358,7 +371,9 @@ object Serving {
                   case None        =>
                     leaseIn match {
                       case None        => Future.unit
-                      case Some(lease) =>
+                      case Some(lease) => MessageQuota.take(attrs, MessageQuota.Direction.Published).flatMap {
+                       case Some(reason) => reply(results, publishResults, Json.obj("published" -> false, "error" -> "quota_exceeded", "error_description" -> reason, "id" -> outgoing.event.id))
+                       case None =>
                         val brokerMessage = CloudEventBindings.toMessage(outgoing.event, lease.client.config.kind, outgoing.routing, lease.client.capabilities.headers)
                         val published     = Future.fromTry(Try(lease.client.publish(Seq(brokerMessage), optsIn))).flatten.recover { case NonFatal(e) => Seq(PublishResult.failed(e)) }
                         Traffic
@@ -366,6 +381,7 @@ object Serving {
                           .map(_.publishing(lease.client, scope, TrafficScope.topicOf(optsIn), Seq(EventFacts.of(outgoing.event, brokerMessage.data.size.toLong)))(published))
                           .getOrElse(published)
                           .flatMap(r => reply(results, publishResults, r.headOption.map(_.json).getOrElse(Json.obj()) ++ Json.obj("id" -> outgoing.event.id)))
+                      }
                     }
                 }
             }
