@@ -90,13 +90,48 @@ object MessageQuota {
   // what the expression language answers when it finds nothing
   private def found(value: String): Boolean = value.nonEmpty && value != "bad-expr" && !value.startsWith("no-") && !value.contains("${")
 
-  def scopeOf(config: Config, attrs: TypedMap)(using env: Env): Option[Scope] =
+  // An api key may have quotas of its own: its `event_brokers_quota` metadata,
+  // `published.per_minute=N,published.per_day=N,published.per_month=N,consumed.per_minute=N,…` (any of them, comma or
+  // space separated, 0 for no limit), replaces the windows it names for its calls; the others stay the ones of the plugin.
+  val MetadataKey = "event_brokers_quota"
+  private val Windows = Set("per_minute", "per_day", "per_month")
+
+  /** the windows a key names, by direction: what is not a window with a whole number of zero or more is ignored */
+  def windowsOf(value: String): Map[(String, String), Long] =
+    value.split("[,\\s]+").toSeq.map(_.trim).filter(_.nonEmpty).flatMap { entry =>
+      entry.split("=", 2) match {
+        case Array(k, v) =>
+          k.trim.toLowerCase.split("\\.", 2) match {
+            case Array(direction, window) if Direction.values.exists(_.key == direction) && Windows.contains(window) =>
+              v.trim.toLongOption.filter(_ >= 0L).map((direction, window) -> _)
+            case _ => None
+          }
+        case _ => None
+      }
+    }.toMap
+
+  /** the quotas of the calls of an api key: the ones of the plugin, with the windows the key names */
+  def forKey(config: Config, metadata: Map[String, String]): Config =
+    metadata.get(MetadataKey).map(windowsOf).filter(_.nonEmpty) match {
+      case None          => config
+      case Some(windows) =>
+        def overridden(direction: Direction, limits: Limits): Limits = Limits(
+          perMinute = windows.getOrElse((direction.key, "per_minute"), limits.perMinute),
+          perDay = windows.getOrElse((direction.key, "per_day"), limits.perDay),
+          perMonth = windows.getOrElse((direction.key, "per_month"), limits.perMonth)
+        )
+        config.copy(published = overridden(Direction.Published, config.published), consumed = overridden(Direction.Consumed, config.consumed))
+    }
+
+  def scopeOf(plugin: Config, attrs: TypedMap)(using env: Env): Option[Scope] = {
+    val config = forKey(plugin, attrs.get(otoroshi.plugins.Keys.ApiKeyKey).map(_.metadata).getOrElse(Map.empty))
     if (config.isEmpty) None
     else {
       val partition = otoroshi.el.GlobalExpressionLanguage.apply(config.partitionBy, attrs, env).trim
       // a consumer the expression does not find counts with the others it does not find
       Some(Scope(config, if (found(partition)) partition.toLowerCase else "unknown"))
     }
+  }
 
   /** None when `n` events fit in the quotas of the call (or when it has none), the reason they do not otherwise */
   def take(attrs: TypedMap, direction: Direction, n: Long = 1L)(using env: Env, ec: ExecutionContext): Future[Option[String]] =
