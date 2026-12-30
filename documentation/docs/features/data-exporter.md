@@ -15,6 +15,8 @@ its configuration:
 { "connection": "connection_...", "options": { "topic": "otoroshi-events" }, "format": "cloudevents" }
 ```
 
+The connection is of the organization of the exporter, or of all of them.
+
 The filtering, the projection and the buffering of the exporter are Otoroshi's own settings.
 
 ## The events

@@ -1,10 +1,11 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers.it
 
 import com.cloud.apim.otoroshi.extensions.eventbrokers.*
-import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConnection, EventBrokerConnectionKind}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConnection, EventBrokerConnectionKind, EventBrokerWebhook, WebhookEndpoint}
+import org.apache.pekko.stream.BoundedSourceQueue
 import org.apache.pekko.stream.scaladsl.Source
 import otoroshi.env.Env
-import otoroshi.models.EntityLocation
+import otoroshi.models.{EntityLocation, TenantId}
 import play.api.libs.json.*
 
 import java.util.UUID
@@ -21,6 +22,10 @@ final class FakeBroker {
   @volatile var startGate: Option[Promise[Unit]]  = None
   val started                                     = new AtomicInteger(0)
   val clients                                     = new ConcurrentLinkedQueue[FakeClient]()
+  /** while true, the subscriptions stay open, and deliver what is `sent` */
+  @volatile var streaming: Boolean                = false
+  val subscribers                                 = new ConcurrentLinkedQueue[BoundedSourceQueue[ReceivedEvent]]()
+  def send(message: BrokerMessage): Unit          = subscribers.asScala.foreach(_.offer(ReceivedEvent.unacked(message)))
   def client(version: Int): Option[FakeClient]    = clients.asScala.find(_.version == version)
 }
 
@@ -53,18 +58,16 @@ final class FakeClient(val config: EventBrokerConnection, broker: FakeBroker) ex
     Future.successful(events.map(_ => PublishResult.done))
 
   override def subscribe(spec: SubscriptionSpec)(using env: Env, ec: ExecutionContext): Future[Source[ReceivedEvent, ?]] =
-    Future.successful(Source.empty)
+    if (!broker.streaming) Future.successful(Source.empty)
+    else {
+      val (queue, source) = Source.queue[ReceivedEvent](16).preMaterialize()(using env.otoroshiMaterializer)
+      broker.subscribers.add(queue)
+      Future.successful(Subscribed(source) { () => broker.subscribers.remove(queue); () })
+    }
 }
 
-/**
- * The lifecycle of the clients, against fake brokers: deterministic, and no docker needed. The manager
- * runs on the env of the in-process otoroshi (its scheduler, its events).
- */
-class ConnectionManagerSuite extends munit.FunSuite {
-
-  override val munitTimeout: Duration = 2.minutes
-
-  import Gateway.{eventually, eventsOf}
+/** connection managers over fake brokers */
+trait FakeBrokers {
 
   val settings = ConnectionManagerSettings(
     connectTimeout = 2.seconds,
@@ -77,8 +80,8 @@ class ConnectionManagerSuite extends munit.FunSuite {
     closeTimeout = 2.seconds
   )
 
-  def connection(id: String, settings: JsObject = Json.obj("version" -> 1)): EventBrokerConnection = EventBrokerConnection(
-    location = EntityLocation.default,
+  def connection(id: String, settings: JsObject = Json.obj("version" -> 1), tenant: String = "default"): EventBrokerConnection = EventBrokerConnection(
+    location = EntityLocation(tenant = TenantId(tenant)),
     id = id,
     name = id,
     description = "",
@@ -101,6 +104,17 @@ class ConnectionManagerSuite extends munit.FunSuite {
   }
 
   def uniqId(): String = s"connection_${UUID.randomUUID()}"
+}
+
+/**
+ * The lifecycle of the clients, against fake brokers: deterministic, and no docker needed. The manager
+ * runs on the env of the in-process otoroshi (its scheduler, its events).
+ */
+class ConnectionManagerSuite extends munit.FunSuite with FakeBrokers {
+
+  override val munitTimeout: Duration = 2.minutes
+
+  import Gateway.{eventually, eventsOf}
 
   def versionOf(lease: ClientLease): Int = lease.client.asInstanceOf[FakeClient].version
 
@@ -279,5 +293,48 @@ class ConnectionManagerSuite extends munit.FunSuite {
     ids.foreach(id => eventually(s"$id connected")(manager.acquire(id).isRight))
     manager.stop()
     assert(brokers.values.flatMap(_.clients.asScala).forall(_.closed))
+  }
+
+  test("a connection is for its tenant, or for all of them") {
+    withManager { (manager, _) =>
+      val (ours, shared)   = (uniqId(), uniqId())
+      val here             = EntityLocation(tenant = TenantId("default"))
+      val there            = EntityLocation(tenant = TenantId("elsewhere"))
+      val everywhere       = EntityLocation(tenant = TenantId.all)
+      manager.sync(Seq(connection(ours), connection(shared, tenant = "*")))
+      Seq(ours, shared).foreach(id => eventually("connected")(manager.acquire(id).isRight))
+      Seq(ours -> here, ours -> everywhere, shared -> here, shared -> there).foreach { (id, from) =>
+        assert(manager.acquire(id, from).isRight, s"$id from $from")
+      }
+      assertEquals(manager.acquire(ours, there), Left(Unavailability.OtherTenant(ours)))
+      assertEquals(manager.acquire("nope", there), Left(Unavailability.UnknownConnection("nope")))
+      // moved: the same client, for the other tenant
+      val client = manager.acquire(ours, here).toOption.get.client
+      manager.sync(Seq(connection(ours, tenant = "elsewhere"), connection(shared, tenant = "*")))
+      assertEquals(manager.acquire(ours, here), Left(Unavailability.OtherTenant(ours)))
+      assert(manager.acquire(ours, there).toOption.exists(_.client eq client))
+    }
+  }
+
+  test("a webhook reads the connections of its tenant, and says so of the others") {
+    withManager { (manager, broker) =>
+      val id       = uniqId()
+      broker(id).streaming = true
+      val env      = Gateway.instance.env
+      val webhooks = new WebhookManager(env, WebhookManagerSettings(lockTtl = 300.millis), manager, node => new LocalWebhookLocks(node))
+      val hook     = EventBrokerWebhook(EntityLocation.default, uniqId(), "hook", "", Seq.empty, Map.empty, connection = id, endpoint = WebhookEndpoint(url = "http://127.0.0.1:9/"))
+      def error    = Gateway.await(webhooks.statusJson(hook.id)).flatMap(s => (s \ "last_error" \ "message").asOpt[String]).getOrElse("")
+      try {
+        manager.sync(Seq(connection(id)))
+        eventually("connected")(manager.acquire(id).isRight)
+        webhooks.sync(Seq(hook))
+        eventually("subscribed")(!broker(id).subscribers.isEmpty)
+        manager.sync(Seq(connection(id, tenant = "elsewhere")))
+        eventually("no longer subscribed")(broker(id).subscribers.isEmpty)
+        eventually("the reason")(error.contains("belongs to another tenant"))
+        manager.sync(Seq(connection(id)))
+        eventually("subscribed again")(!broker(id).subscribers.isEmpty)
+      } finally Gateway.await(webhooks.stop())
+    }
   }
 }

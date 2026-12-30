@@ -44,6 +44,13 @@ A connection whose stored settings are wrong (written by hand in the datastore, 
 older version) stays listed, so that it can be fixed: it is `unavailable` with the errors, and is not
 tried again until its settings change.
 
+## Who may use a connection
+
+A connection serves the routes, webhooks, data exporters and workflows of its own organization (the
+tenant of its `_loc`). One that belongs to every organization (`"tenant": "*"`) serves them all: that is
+how a connection is shared. A route that names the connection of another organization answers `500`
+(`connection_not_allowed`), a webhook says so in its status and delivers nothing.
+
 ## Every node keeps its clients
 
 Every Otoroshi node keeps one client per connection, **connected in the background** as soon as the

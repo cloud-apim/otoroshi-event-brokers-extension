@@ -91,14 +91,48 @@ object CloudEvent {
     else base64
   }
 
+  /** the characters the specification refuses in an attribute that may break what carries them: the control ones */
+  private def isControl(c: Char): Boolean = c <= 0x1f || (c >= 0x7f && c <= 0x9f)
+
+  def hasControl(value: String): Boolean = value.exists(isControl)
+
+  /** a text of ours on one line, whatever is in it */
+  def withoutControl(value: String): String = value.map(c => if (isControl(c)) ' ' else c)
+
+  /**
+   * an attribute as the value of an http header, as the http binding says: percent encoded for the space, `"`, `%` and
+   * what is not printable ascii
+   */
+  def headerValue(value: String): String =
+    if (value.forall(c => c > 0x20 && c < 0x7f && c != '"' && c != '%')) value
+    else
+      value
+        .getBytes(StandardCharsets.UTF_8)
+        .map { b =>
+          val c = b & 0xff
+          if (c > 0x20 && c < 0x7f && c != '"' && c != '%') c.toChar.toString else f"%%$c%02X"
+        }
+        .mkString
+
+  private val MediaTypePattern = "[A-Za-z0-9!#$&^_.+*'`|~-]+/[A-Za-z0-9!#$&^_.+*'`|~-]+\\s*(;[\\x20-\\x7e]*)?".r
+
+  /** the content type of an event as an http header: bytes, when it says nothing that can be one */
+  def contentTypeHeader(event: CloudEvent): String =
+    event.datacontenttype.map(_.trim).filter(MediaTypePattern.matches).filterNot(hasControl).getOrElse("application/octet-stream")
+
   /** an extension value: strings, numbers and booleans only */
   private def extensionValue(value: JsValue): Option[JsValue] = value match {
     case v @ (JsString(_) | JsNumber(_) | JsBoolean(_)) => Some(v)
     case _                                                => None
   }
 
-  /** reads the structured json form */
-  def read(json: JsValue): Either[String, CloudEvent] = json match {
+  /** reads the structured json form of an event to publish */
+  def read(json: JsValue): Either[String, CloudEvent] = read(json, strict = true)
+
+  /** the one of an event that is in a broker already: read as it is, control characters in its attributes included */
+  def readStored(json: JsValue): Either[String, CloudEvent] = read(json, strict = false)
+
+  private def read(json: JsValue, strict: Boolean): Either[String, CloudEvent] = json match {
     case obj: JsObject =>
       def string(name: String): Option[String] = (obj \ name).asOpt[String].filter(_.nonEmpty)
       val errors          = Seq(
@@ -113,6 +147,8 @@ object CloudEvent {
           s"'$name' is not a valid attribute name (lowercase letters and digits)"
         case (name, value) if !ContextAttributes.contains(name) && name != "data" && name != "data_base64" && extensionValue(value).isEmpty =>
           s"the extension '$name' must be a string, a number or a boolean"
+        case (name, JsString(value)) if strict && name != "data" && name != "data_base64" && hasControl(value) =>
+          s"'$name' must not have control characters"
       }
       if (errors.nonEmpty) Left(errors.mkString(", "))
       else {
@@ -313,7 +349,7 @@ object CloudEventBindings {
     val worthTrying = declared.exists(ct => CloudEvent.mediaType(ct) == CloudEvent.ContentType) ||
       (declared.isEmpty && message.data.headOption.contains('{'.toByte))
     if (!worthTrying) None
-    else Try(Json.parse(message.data.toArray)).toOption.flatMap(json => CloudEvent.read(json).toOption)
+    else Try(Json.parse(message.data.toArray)).toOption.flatMap(json => CloudEvent.readStored(json).toOption)
   }
 
   private def topicOf(message: BrokerMessage, kind: EventBrokerConnectionKind): String = kind match {

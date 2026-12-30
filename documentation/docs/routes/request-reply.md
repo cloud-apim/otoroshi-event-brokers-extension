@@ -49,3 +49,10 @@ requests: one subscription per connection and reply destination, made on the fir
 Pulsar and Redis streams it reads them from when it started listening: a reply topic that does not
 exist yet, or a subscription still being set up, loses none. On the other brokers, a request waits
 for the subscription of the replies to be in place before it goes out.
+
+A destination no request has used for 5 minutes is no longer read, until the next request. A node reads
+100 destinations at once for each connection: past that, the one not used for the longest leaves its
+place, and when a request waits on each of them, a new destination is a `503`
+(`too_many_reply_destinations`). Both are [configurable](../reference/configuration.md). A `reply_to`
+made for each call (with an expression, or by the caller) uses one of them each time: a few destinations
+and the `correlationid` do better.

@@ -34,6 +34,8 @@ curl 'http://otoroshi-api.oto.tools:8080/api/extensions/cloud-apim/event-brokers
 { "events": [ { "specversion": "1.0", "id": "...", "data": { "hello": "world" } } ], "acked": false }
 ```
 
+Peeking takes the right to read the connection, publishing the right to write it.
+
 At most `take` events (10), within `within` millis (5000). **A peek never acks**: what it reads from a
 queue (RabbitMQ, an anycast address of Artemis) or in a group goes back where it was. `acked` says
 whether what was read was taken away (on brokers without acks, like Redis pub/sub, a peek only sees

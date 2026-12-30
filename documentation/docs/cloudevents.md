@@ -23,6 +23,9 @@ The CloudEvents protocol bindings:
 | Redis streams | binary | `ce_*` fields of the entry, `content-type` field, the data in the `data` field |
 | Redis pub/sub, MQTT 3.1.1 | structured | no headers: the whole event as JSON in the payload |
 
+The attributes of an event sent to the gateway have no control characters (line breaks included), as the
+specification says: such an event is refused. Its data may hold anything.
+
 ## Messages without attributes
 
 A message another producer published without CloudEvents attributes is read as an event: its `id`

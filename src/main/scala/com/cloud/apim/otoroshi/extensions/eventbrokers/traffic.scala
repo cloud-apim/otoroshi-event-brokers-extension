@@ -329,11 +329,14 @@ final class Traffic(env: Env, maxTopics: Int = 50) {
 
   def connectionJson(id: String): JsObject = connections.get(id).map(_.json).getOrElse(new TrafficCounters().json)
 
-  def json: JsObject = Json.obj(
-    "connections" -> JsObject(connections.toSeq.sortBy(_._1).map((id, c) => id -> c.json)),
-    "routes"      -> JsObject(routes.toSeq.sortBy(_._1).map((id, c) => id -> c.json)),
+  def json: JsObject = jsonOf(_ => true, _ => true)
+
+  /** the counters of some connections and of some routes, by their ids */
+  def jsonOf(connection: String => Boolean, route: String => Boolean): JsObject = Json.obj(
+    "connections" -> JsObject(connections.toSeq.filter((id, _) => connection(id)).sortBy(_._1).map((id, c) => id -> c.json)),
+    "routes"      -> JsObject(routes.toSeq.filter((id, _) => route(id)).sortBy(_._1).map((id, c) => id -> c.json)),
     // `<route id>/<channel>`: the channels of the events gateways
-    "channels"    -> JsObject(channels.toSeq.sortBy(_._1).map((id, c) => id -> c.json))
+    "channels"    -> JsObject(channels.toSeq.filter((id, _) => route(id.take(id.lastIndexOf('/')))).sortBy(_._1).map((id, c) => id -> c.json))
   )
 }
 

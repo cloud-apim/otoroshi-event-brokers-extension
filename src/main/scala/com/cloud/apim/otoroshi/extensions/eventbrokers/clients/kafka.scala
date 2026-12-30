@@ -1,6 +1,6 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers.clients
 
-import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConnection, KafkaSettings}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConnection, InvalidConnectionSettings, KafkaProperties, KafkaSettings}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.*
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, DescribeClusterOptions, OffsetSpec}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, ConsumerRecord}
@@ -32,7 +32,9 @@ import scala.util.control.NonFatal
 
 object KafkaBrokerClient {
 
-  private def quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+  // a line break would end the value
+  private def quoted(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
 
   private def loginModule(mechanism: String): String = mechanism match {
     case "PLAIN"                         => "org.apache.kafka.common.security.plain.PlainLoginModule"
@@ -44,9 +46,13 @@ object KafkaBrokerClient {
   /**
    * the client properties of the security protocol: sasl, and tls with the certificates of the store
    * as pem (kafka reads them inline, no file), or the key stores given as files. the raw `properties`
-   * of the connection come last
+   * of the connection come last, checked again: a value may come from a vault, or be older than the check
    */
   def properties(settings: KafkaSettings): Map[String, String] = {
+    val refused  =
+      settings.sasl.jaasConfig.flatMap(KafkaProperties.refusedJaas).map(e => s"sasl.jaas_config: $e").toSeq ++
+        settings.properties.toSeq.sortBy(_._1).flatMap((name, value) => KafkaProperties.refused(name, value).map(e => s"properties.$name: $e"))
+    if (refused.nonEmpty) throw new InvalidConnectionSettings(refused)
     val protocol = settings.securityProtocol
     val sasl     =
       if (!protocol.startsWith("SASL_")) Map.empty

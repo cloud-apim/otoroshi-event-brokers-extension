@@ -32,7 +32,10 @@ settings are not valid is a `400` listing every field at fault.
 | `GET` | `/api/extensions/cloud-apim/event-brokers/webhooks/_status` | the webhooks of this node, and who delivers them |
 | `GET` | `/api/extensions/cloud-apim/event-brokers/webhooks/<id>/_status` | a webhook |
 
-They answer for the node serving them: every node has its own clients.
+They answer for the node serving them: every node has its own clients. They follow the rights of the
+caller (an admin api key with `otoroshi-access-rights` metadata, or the user of the backoffice): the
+lists and the traffic hold what it may read, anything else is a `404`, and `_publish` needs the right to
+write the connection (`403`).
 
 ## Events Studio
 

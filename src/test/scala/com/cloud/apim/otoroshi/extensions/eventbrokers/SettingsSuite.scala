@@ -58,15 +58,53 @@ class SettingsSuite extends munit.FunSuite {
     assertError(Pulsar, Json.obj("service_url" -> "pulsar://p", "auth" -> "token"), "auth: expected an object")
   }
 
+  val jaas = "org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required clientId=\"id\" clientSecret=\"s3cr3t\" scope=\"events\";"
+
   test("kafka: servers, sasl and tls are checked") {
     val servers = Json.obj("bootstrap_servers" -> Json.arr("k:9092"))
     assertError(Kafka, Json.obj("bootstrap_servers" -> Json.arr("localhost")), "bootstrap_servers: 'localhost' is not a host:port")
     assertError(Kafka, Json.obj("bootstrap_servers" -> Json.arr("PLAINTEXT://k:9092")), "bootstrap_servers: 'PLAINTEXT://k:9092'")
     assertError(Kafka, servers ++ Json.obj("security_protocol" -> "SASL_SSL"), "sasl: SASL_SSL needs a username and a password")
-    assert(read(Kafka, servers ++ Json.obj("security_protocol" -> "SASL_SSL", "sasl" -> Json.obj("jaas_config" -> "x required;"))).isRight)
+    assert(read(Kafka, servers ++ Json.obj("security_protocol" -> "SASL_SSL", "sasl" -> Json.obj("jaas_config" -> jaas))).isRight)
     assertError(Kafka, servers ++ Json.obj("tls" -> Json.obj("enabled" -> true)), "tls: tls needs security_protocol SSL or SASL_SSL")
     assertError(Kafka, servers ++ Json.obj("security_protocol" -> "SSL", "tls" -> Json.obj("keystore_path" -> "/k.jks")), "tls: keystore_path, truststore_path and store_password go together")
     assertError(Kafka, servers ++ Json.obj("security_protocol" -> "TLS"), "security_protocol: must be one of")
+  }
+
+  test("kafka: the client properties a connection may set") {
+    def withProperties(properties: (String, String)*) = Json.obj("bootstrap_servers" -> Json.arr("k:9092"), "properties" -> properties.toMap)
+    val tuned = withProperties(
+      "acks"                              -> "all",
+      "client.id"                         -> "otoroshi",
+      "max.poll.records"                  -> "50",
+      "isolation.level"                   -> "read_committed",
+      "ssl.enabled.protocols"             -> "TLSv1.3",
+      "partition.assignment.strategy"     -> "org.apache.kafka.clients.consumer.CooperativeStickyAssignor, org.apache.kafka.clients.consumer.RangeAssignor",
+      "sasl.oauthbearer.token.endpoint.url" -> "https://idp.example.com/token"
+    )
+    assert(read(Kafka, tuned).isRight, read(Kafka, tuned).toString)
+    // the name is at fault: no other field of the settings is let through unknown either
+    assertError(Kafka, withProperties("max.pol.records" -> "50"), "properties.max.pol.records: not a property a connection may set")
+    assertError(Kafka, withProperties("interceptor.classes" -> "com.acme.Interceptor"), "properties.interceptor.classes: not a property a connection may set")
+    assertError(Kafka, withProperties("partitioner.class" -> "com.acme.Partitioner"), "properties.partitioner.class: must be one of")
+    assertError(Kafka, withProperties("partition.assignment.strategy" -> "org.apache.kafka.clients.consumer.RangeAssignor,com.acme.Assignor"), "properties.partition.assignment.strategy: must be made of")
+    assertError(Kafka, withProperties("sasl.oauthbearer.token.endpoint.url" -> "http://idp.example.com/token"), "properties.sasl.oauthbearer.token.endpoint.url: must be an https url")
+    // a value of a vault is checked once resolved, its name right away
+    assert(read(Kafka, withProperties("sasl.oauthbearer.token.endpoint.url" -> "${vault://idp/url}")).isRight)
+    assertError(Kafka, withProperties("metric.reporters" -> "${vault://idp/url}"), "properties.metric.reporters: not a property a connection may set")
+  }
+
+  test("kafka: the jaas configurations a connection may use") {
+    def withJaas(jaas: String) = Json.obj("bootstrap_servers" -> Json.arr("k:9092"), "security_protocol" -> "SASL_SSL", "sasl" -> Json.obj("jaas_config" -> jaas))
+    Seq(
+      jaas,
+      "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"u\" password=\"p\";",
+      "org.apache.kafka.common.security.scram.ScramLoginModule required username=\"u\" password=\"p\" tokenauth=\"true\";",
+      "${vault://kafka/jaas}"
+    ).foreach(text => assert(read(Kafka, withJaas(text)).isRight, s"$text: ${read(Kafka, withJaas(text))}"))
+    assertError(Kafka, withJaas("not a jaas configuration"), "sasl.jaas_config: not a valid jaas configuration")
+    assertError(Kafka, withJaas("com.acme.LoginModule required;"), "sasl.jaas_config: com.acme.LoginModule is not a login module a connection may use")
+    assertError(Kafka, withJaas("org.apache.kafka.common.security.plain.PlainLoginModule required username=\"u\" other=\"x\";"), "sasl.jaas_config: other: not an option a connection may set")
   }
 
   test("kafka: what otoroshi's kafka support reads") {

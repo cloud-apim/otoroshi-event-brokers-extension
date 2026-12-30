@@ -1,8 +1,8 @@
 package otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers
 
-import org.apache.pekko.stream.scaladsl.StreamConverters
+import org.apache.pekko.stream.scaladsl.{Source, StreamConverters}
 import org.apache.pekko.util.ByteString
-import com.cloud.apim.otoroshi.extensions.eventbrokers.{ConnectionManager, ConnectionManagerSettings, ConnectionTryout, EventBrokerTrafficReport, EventBrokersWorkflows, ReplyListeners, Traffic, WebhookLocks, WebhookManager, WebhookManagerSettings}
+import com.cloud.apim.otoroshi.extensions.eventbrokers.{AdminCall, ConnectionManager, ConnectionManagerSettings, ConnectionTryout, EventBrokerTrafficReport, EventBrokersWorkflows, ReplyListeners, ReplyListenersSettings, Traffic, WebhookLocks, WebhookManager, WebhookManagerSettings}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.studio.{EventsStudio, EventsStudioApi}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.{DashboardSeeding, EventBrokersConnectionsProjection, EventBrokersDashboards, EventBrokersQueries, EventBrokersTrafficProjection}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.entities._
@@ -15,7 +15,7 @@ import org.apache.pekko.actor.Cancellable
 import org.apache.pekko.stream.Materializer
 import play.api.Logger
 import play.api.libs.json.{JsArray, JsObject, Json}
-import play.api.mvc.{RequestHeader, Results}
+import play.api.mvc.{RequestHeader, Result, Results}
 
 import scala.concurrent.{ExecutionContext, Future}
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
@@ -90,7 +90,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
   }
 
   /** the replies this node waits for, for the request reply plugin */
-  lazy val replies: ReplyListeners = new ReplyListeners(env, connections)
+  lazy val replies: ReplyListeners = new ReplyListeners(env, connections, ReplyListenersSettings.from(configuration))
 
   /** Events Studio: its page, assets and console, and its admin api */
   lazy val studio: EventsStudio       = new EventsStudio(env)
@@ -100,6 +100,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
 
   override def start(): Unit = {
     logger.info("the 'Event Brokers Extension' is enabled !")
+    KafkaProperties.configure(configuration)
     connections.start()
     EventBrokersWorkflows.register()
     if (trafficReportInterval.toMillis > 0) {
@@ -122,83 +123,109 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
     connections.stop()
   }
 
+  /** what an admin api route of this extension answers for what is not there, or not for its caller to see */
+  private def notFound(message: String): Future[Result] =
+    Results.NotFound(Json.obj("error" -> "not_found", "error_description" -> message)).vfuture
+
+  /**
+   * a route about one connection, for who may read it (or write it): as the generic admin api does, a connection its
+   * caller cannot read is an unknown one
+   */
+  private def connectionRoute(method: String, path: String, writes: Boolean = false)(
+      handle: (String, RequestHeader, Option[Source[ByteString, ?]]) => ExecutionContext ?=> Env ?=> Future[Result]
+  ): AdminExtensionAdminApiRoute =
+    AdminExtensionAdminApiRoute(
+      method,
+      s"/api/extensions/cloud-apim/event-brokers/connections/:id/$path",
+      writes,
+      (ctx, request, apikey, body) => {
+        given ExecutionContext = env.otoroshiExecutionContext
+        given Env              = env
+        val call               = AdminCall(apikey, request)
+        val id                 = ctx.named("id").getOrElse("")
+        states.connection(id) match {
+          case Some(connection) if call.canUserRead(connection) =>
+            if (writes && !call.canUserWrite(connection))
+              Results.Forbidden(Json.obj("error" -> "forbidden", "error_description" -> s"you cannot write the event broker connection '$id'")).vfuture
+            else handle(id, request, body)
+          case _                                                => notFound(s"there is no event broker connection '$id'")
+        }
+      }
+    )
+
+  // what is gone (a deleted route still has its counters) is only for who sees everything
+  private def readsConnection(call: AdminCall, id: String): Boolean = {
+    given Env = env
+    states.connection(id).map(c => call.canUserRead(c)).getOrElse(call.userIsSuperAdmin)
+  }
+
+  private def readsWebhook(call: AdminCall, id: String): Boolean = {
+    given Env = env
+    states.webhook(id).map(w => call.canUserRead(w)).getOrElse(call.userIsSuperAdmin)
+  }
+
+  private def readsRoute(call: AdminCall, id: String): Boolean = {
+    given Env = env
+    env.proxyState.route(id).map(r => call.canUserRead(r)).getOrElse(call.userIsSuperAdmin)
+  }
+
+  private def idOf(status: JsObject): String = (status \ "id").asOpt[String].getOrElse("")
+
   // what this node sees: every node has its own clients, and the admin api answers for the node
-  // serving it (the leader, in a cluster)
+  // serving it (the leader, in a cluster). otoroshi checks nothing on the routes of an extension: each one
+  // answers for what its caller may read
   override def adminApiRoutes(): Seq[AdminExtensionAdminApiRoute] = studioApi.routes ++ Seq(
     AdminExtensionAdminApiRoute(
       "GET",
       "/api/extensions/cloud-apim/event-brokers/connections/_status",
       false,
-      (_, _, _, _) => {
-        Results.Ok(Json.obj("node" -> nodeJson, "connections" -> JsArray(connections.statusesJson().map(withTraffic)))).vfuture
+      (_, request, apikey, _) => {
+        val call = AdminCall(apikey, request)
+        val all  = connections.statusesJson().filter(s => readsConnection(call, idOf(s)))
+        Results.Ok(Json.obj("node" -> nodeJson, "connections" -> JsArray(all.map(withTraffic)))).vfuture
       }
     ),
     AdminExtensionAdminApiRoute(
       "GET",
       "/api/extensions/cloud-apim/event-brokers/_traffic",
       false,
-      (_, _, _, _) => Results.Ok(traffic.json ++ Json.obj("node" -> nodeJson)).vfuture
-    ),
-    AdminExtensionAdminApiRoute(
-      "GET",
-      "/api/extensions/cloud-apim/event-brokers/connections/:id/_lag",
-      false,
-      (ctx, request, _, _) => {
-        given ExecutionContext = env.otoroshiExecutionContext
-        given Env              = env
-        ConnectionTryout.lag(connections, ctx.named("id").getOrElse(""), request)
+      (_, request, apikey, _) => {
+        val call = AdminCall(apikey, request)
+        Results.Ok(traffic.jsonOf(readsConnection(call, _), readsRoute(call, _)) ++ Json.obj("node" -> nodeJson)).vfuture
       }
     ),
-    AdminExtensionAdminApiRoute(
-      "POST",
-      "/api/extensions/cloud-apim/event-brokers/connections/:id/_publish",
-      true,
-      (ctx, request, _, body) => {
-        given ExecutionContext = env.otoroshiExecutionContext
-        given Env              = env
-        ConnectionTryout.publish(connections, ctx.named("id").getOrElse(""), request, body)
-      }
-    ),
-    AdminExtensionAdminApiRoute(
-      "GET",
-      "/api/extensions/cloud-apim/event-brokers/connections/:id/_peek",
-      false,
-      (ctx, request, _, _) => {
-        given ExecutionContext = env.otoroshiExecutionContext
-        given Env              = env
-        ConnectionTryout.peek(connections, ctx.named("id").getOrElse(""), request)
-      }
-    ),
+    connectionRoute("GET", "_lag")((id, request, _) => ConnectionTryout.lag(connections, id, request)),
+    connectionRoute("POST", "_publish", writes = true)((id, request, body) => ConnectionTryout.publish(connections, id, request, body)),
+    connectionRoute("GET", "_peek")((id, request, _) => ConnectionTryout.peek(connections, id, request)),
     AdminExtensionAdminApiRoute(
       "GET",
       "/api/extensions/cloud-apim/event-brokers/webhooks/_status",
       false,
-      (_, _, _, _) => {
+      (_, request, apikey, _) => {
         given ExecutionContext = env.otoroshiExecutionContext
-        webhooks.statusesJson().map(all => Results.Ok(Json.obj("node" -> (nodeJson ++ webhooks.json), "webhooks" -> JsArray(all))))
+        val call               = AdminCall(apikey, request)
+        webhooks.statusesJson().map { all =>
+          Results.Ok(Json.obj("node" -> (nodeJson ++ webhooks.json), "webhooks" -> JsArray(all.filter(s => readsWebhook(call, idOf(s))))))
+        }
       }
     ),
     AdminExtensionAdminApiRoute(
       "GET",
       "/api/extensions/cloud-apim/event-brokers/webhooks/:id/_status",
       false,
-      (ctx, _, _, _) => {
+      (ctx, request, apikey, _) => {
         given ExecutionContext = env.otoroshiExecutionContext
-        ctx.named("id").map(webhooks.statusJson).getOrElse(Future.successful(None)).map {
-          case Some(status) => Results.Ok(status ++ Json.obj("node" -> (nodeJson ++ webhooks.json)))
-          case None         => Results.NotFound(Json.obj("error" -> "not_found", "error_description" -> "no such webhook delivered by this node (unknown, or disabled)"))
+        val call               = AdminCall(apikey, request)
+        ctx.named("id").filter(readsWebhook(call, _)).map(webhooks.statusJson).getOrElse(Future.successful(None)).flatMap {
+          case Some(status) => Results.Ok(status ++ Json.obj("node" -> (nodeJson ++ webhooks.json))).vfuture
+          case None         => notFound("no such webhook delivered by this node (unknown, or disabled)")
         }
       }
     ),
-    AdminExtensionAdminApiRoute(
-      "GET",
-      "/api/extensions/cloud-apim/event-brokers/connections/:id/_status",
-      false,
-      (ctx, _, _, _) => {
-        ctx.named("id").flatMap(connections.statusJson) match {
-          case Some(status) => Results.Ok(withTraffic(status) ++ Json.obj("node" -> nodeJson)).vfuture
-          case None         => Results.NotFound(Json.obj("error" -> "not_found", "error_description" -> "no such connection")).vfuture
-        }
+    connectionRoute("GET", "_status")((id, _, _) =>
+      connections.statusJson(id) match {
+        case Some(status) => Results.Ok(withTraffic(status) ++ Json.obj("node" -> nodeJson)).vfuture
+        case None         => notFound("no such connection")
       }
     )
   )
@@ -448,6 +475,7 @@ class EventBrokersExtension(val env: Env) extends AdminExtension {
       states.updateWebhooks(webhooks)
       this.connections.sync(connections)
       this.webhooks.sync(webhooks)
+      this.replies.sync(connections.map(_.id).toSet)
       DashboardSeeding.seedIfMissing(EventBrokersDashboards.all)
       ()
     }

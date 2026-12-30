@@ -159,8 +159,8 @@ object WebhookRequest {
         val attributes = Seq("specversion" -> CloudEvent.SpecVersion, "id" -> event.id, "source" -> event.source, "type" -> event.`type`) ++
           event.subject.map("subject" -> _) ++ event.time.map("time" -> _) ++ event.dataschema.map("dataschema" -> _) ++
           event.extensions.keys.toSeq.sorted.flatMap(name => event.extension(name).map(name -> _))
-        (attributes.map((name, value) => s"ce-$name" -> value), data, event.datacontenttype.getOrElse("application/octet-stream"))
-      case "raw"    => (Seq.empty, data, event.datacontenttype.getOrElse("application/octet-stream"))
+        (attributes.map((name, value) => s"ce-$name" -> CloudEvent.headerValue(value)), data, CloudEvent.contentTypeHeader(event))
+      case "raw"    => (Seq.empty, data, CloudEvent.contentTypeHeader(event))
       case _        => (Seq.empty, ByteString(Json.stringify(event.json)), CloudEvent.ContentType)
     }
     val own                           = Seq("X-Event-Brokers-Webhook" -> webhook.id, "X-Event-Brokers-Attempt" -> attempt.toString) ++
@@ -168,7 +168,11 @@ object WebhookRequest {
     (webhook.endpoint.headers.toSeq ++ headers ++ own, body, contentType)
   }
 
-  def send(webhook: EventBrokerWebhook, event: CloudEvent, attempt: Int)(using env: Env, ec: ExecutionContext): Future[DeliveryOutcome] = {
+  /** never fails, whatever the event: a request that cannot be made is a failed delivery, as one without an answer */
+  def send(webhook: EventBrokerWebhook, event: CloudEvent, attempt: Int)(using env: Env, ec: ExecutionContext): Future[DeliveryOutcome] =
+    Future.fromTry(Try(request(webhook, event, attempt))).flatten.recover { case NonFatal(e) => DeliveryOutcome.Failed(ConnectionManager.describe(e), None) }
+
+  private def request(webhook: EventBrokerWebhook, event: CloudEvent, attempt: Int)(using env: Env, ec: ExecutionContext): Future[DeliveryOutcome] = {
     val (headers, body, contentType) = build(webhook, event, attempt)
     val writable                     = BodyWritable[ByteString](b => InMemoryBody(b), contentType)
     val request                      =
@@ -187,7 +191,6 @@ object WebhookRequest {
           case s                                   => DeliveryOutcome.Refused(s, res.body[String](using play.api.libs.ws.WSBodyReadables.readableAsString).take(500))
         }
       }
-      .recover { case NonFatal(e) => DeliveryOutcome.Failed(ConnectionManager.describe(e), None) }
   }
 }
 
@@ -222,6 +225,10 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
 
   private def tick(): Unit = if (!stopped) {
     locks.acquire(webhook.id).andThen {
+      // its connection may have moved to another tenant since it subscribed
+      case Success(true) if !connections.allows(webhook.connection, webhook.location) =>
+        error(s"the connection '${webhook.connection}' is not available: ${Unavailability.OtherTenant(webhook.connection).message}")
+        stopDelivering()
       case Success(true)  => synchronized(if (!stopped && running.get().isEmpty) startDelivering())
       case Success(false) => stopDelivering()
       // not sure to hold it any more: another node may take it
@@ -299,7 +306,8 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
     error(s"could not deliver event '${event.id}' after $attempts attempt(s): $reason")
     val failure = event.copy(extensions = event.extensions ++ Map(
       "webhookid"       -> JsString(webhook.id),
-      "webhookerror"    -> JsString(reason.take(1000)),
+      // it may quote what the endpoint answered
+      "webhookerror"    -> JsString(CloudEvent.withoutControl(reason.take(1000))),
       "webhookattempts" -> JsString(attempts.toString)
     ))
     webhook.deadLetter match {
@@ -307,7 +315,7 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
         EventBrokerWebhookDeliveryFailedAlert(webhook, event, attempts, reason, env).toAnalytics()
         Future.unit
       case Some(dead) =>
-        connections.acquire(dead.connection.getOrElse(webhook.connection)) match {
+        connections.acquire(dead.connection.getOrElse(webhook.connection), webhook.location) match {
           case Left(why)    =>
             EventBrokerWebhookDeliveryFailedAlert(webhook, event, attempts, s"$reason (and the dead letters are not available: ${why.message})", env).toAnalytics()
             Future.unit
@@ -331,7 +339,7 @@ final class WebhookRunner(val webhook: EventBrokerWebhook, env: Env, connections
 
   /** the events of the connection, delivered: one subscription, until it ends */
   private def subscription(): Future[Source[Unit, ?]] =
-    connections.acquire(webhook.connection) match {
+    connections.acquire(webhook.connection, webhook.location) match {
       case Left(why)    => Future.failed(new IllegalStateException(s"the connection '${webhook.connection}' is not available: ${why.message}"))
       case Right(lease) =>
         val client = lease.client

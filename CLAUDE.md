@@ -49,12 +49,19 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   `BrokerSettings.template(kind)` is what `_template?broker=` and the backoffice form start from. A new
   setting goes in the case class, its `read`, its `json`, the form (`EventBrokerConnectionsPage.js`),
   `SettingsSuite`, and `ui/events-studio/src/lib/brokers.js` when it deserves a field of its own there
+- **entities/kafkaproperties.scala** - `KafkaProperties`: the raw client properties and the login modules a
+  kafka connection may set (`kafka.allow-unsafe-properties` lifts it), checked by `KafkaSettings.read` and
+  again by the client, once the vaults are resolved
+- **admin.scala** - `AdminCall`: the rights of the caller of an admin route. Every admin route of
+  extension.scala reads its entity through them (`connectionRoute`, `readsConnection`, ...)
 - **manager.scala** - `ConnectionManager`, owned by the extension and fed by `syncStates`: one
   `ConnectionSlot` per connection, holding the `ConnectionHandle` serving requests and, while new
   settings connect, the next one (make before break). A handle connects in the background with backoff,
   healthchecks its client periodically (rebuilds it after too many failures), and once retired closes
   its client when the `ClientLease`s handed out are released or after the grace period. Plugins only
-  ever `acquire` a lease (and release it, `lease.releasing(source)`); they never build a client
+  ever `acquire` a lease (and release it, `lease.releasing(source)`); they never build a client. What
+  belongs to an entity acquires with its location: `acquire(id, location)` refuses the connection of
+  another tenant (`*` is shared)
 - **tls.scala** - `TlsMaterial`: what the `tls` settings of a connection name in the Otoroshi certificate
   store (by id or dn), as key / trust managers, an `SSLContext`, pem, or files of the client's own
   (`TlsFiles`, deleted on close). Every client gets its tls from there
@@ -79,7 +86,8 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   they match `Literal`; `cloudapim_events_breakdown` and `_series_by` take any of the `Dimensions`) and
   the seeded dashboard (dashboards.scala)
 - **replies.scala** - `ReplyListeners`: one reply subscription per connection and destination on each
-  node, for the request reply plugin (`plugins/reply.scala`)
+  node, for the request reply plugin (`plugins/reply.scala`), stopped when idle and limited in number
+  (`replies.*` settings)
 - **events.scala** - `EventBrokerConnectionEvent` (each state change) and
   `EventBrokerConnectionUnavailableAlert` (one per outage)
 - **cloudevents.scala** - `CloudEvent` (structured json, batches, the http binary mode, the legacy
@@ -146,6 +154,8 @@ in `com.cloud.apim.otoroshi.extensions.eventbrokers...`.
 
 - `src/test/scala/.../eventbrokers/*Suite.scala` - unit suites, no infrastructure.
 - `it/ConnectionsApiSuite` covers what the admin api accepts (no docker).
+- `it/AdminRightsSuite` covers the rights on the admin routes (`Gateway.createAdminApikey` makes a narrow
+  key), `it/ReplyListenersSuite` the reply subscriptions, both without docker.
 - `it/ConnectionManagerSuite` drives a `ConnectionManager` of its own over `FakeClient`s (no docker):
   the place for lifecycle rules. `it/ConnectionsSuite` checks the same against a real Redis (paused
   with `docker pause`, connections counted with `INFO clients`).

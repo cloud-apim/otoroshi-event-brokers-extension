@@ -53,6 +53,8 @@ Then follow the [quickstart](https://cloud-apim.github.io/otoroshi-event-brokers
 |------------------------------------------|--------------------------------------------------------------|---------|
 | `CloudEventSuite`, `PluginConfigSuite`, `GatewaySuite`, `TrafficReportsSuite`, `ConnectionManagerSettingsSuite`, `SettingsSuite`, `KafkaPropertiesSuite` | the code alone | nothing |
 | `it.ConnectionManagerSuite`              | the connection lifecycle over fake brokers, on the env of an Otoroshi in the test jvm | nothing |
+| `it.ReplyListenersSuite`                 | where the replies of the requests are read, and for how long, over fake brokers | nothing |
+| `it.AdminRightsSuite`                    | what the admin routes answer by the rights of the caller, and the connections a route may use | nothing |
 | `it.ConnectionsApiSuite`                 | what the admin api accepts as connections, on an Otoroshi in the test jvm | nothing |
 | `it.PolicySuite`                         | what a caller may ask under the configuration of its plugin, against Kafka | docker  |
 | `it.ConnectionsSuite`                    | the connection lifecycle against a real Redis: not there yet, paused, back, settings changed, deleted | docker  |

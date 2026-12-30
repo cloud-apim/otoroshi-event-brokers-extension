@@ -34,6 +34,9 @@ optionally, dead letters. Webhooks have their page in the backoffice (**Event br
 - `mode` is how an event goes over HTTP (the CloudEvents HTTP binding): `structured` (the event as
   `application/cloudevents+json`), `binary` (the attributes in `ce-` headers, the data as the body) or
   `raw` (the data alone, with its content type).
+- In `binary` mode, the values of the `ce-` headers are percent-encoded as the binding says: spaces,
+  double quotes, `%` and everything out of printable ASCII (`é` is `%C3%A9`). An endpoint decodes them.
+  A content type that is not valid goes as `application/octet-stream`.
 - Every request carries `X-Event-Brokers-Webhook` (the id of the webhook) and
   `X-Event-Brokers-Attempt` (from 1), and the `headers` of the endpoint.
 - With a `secret`, every body is signed: `X-Event-Brokers-Signature: sha256=<hex of the hmac-sha256 of the body>`.
@@ -56,6 +59,8 @@ optionally, dead letters. Webhooks have their page in the backoffice (**Event br
   `webhookattempts`. Without dead letters, an `EventBrokerWebhookDeliveryFailed`
   [alert](../reference/events.md) is sent. Either way, it is acked: one event does not hold the
   others forever.
+- The connections of a webhook, the one it reads and the one of its dead letters, are of its
+  organization, or of all of them ([Connections](../connections/overview.md#who-may-use-a-connection)).
 - `max_in_flight` deliveries at once: `1` keeps the order of the events.
 - Unless the subscription says otherwise, a webhook reads in a group of its own
   (`otoroshi-webhook-<id>`) where the broker has groups, and acks at least once where it can. A node

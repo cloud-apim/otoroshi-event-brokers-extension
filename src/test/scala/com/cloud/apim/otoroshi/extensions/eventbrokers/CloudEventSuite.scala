@@ -1,8 +1,9 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers
 
-import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.EventBrokerConnectionKind
+import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConnectionKind, EventBrokerWebhook, WebhookEndpoint}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.{Output, OutputFormat, SseIds}
 import org.apache.pekko.util.ByteString
+import otoroshi.models.EntityLocation
 import play.api.libs.json.*
 
 import java.util.Base64
@@ -56,6 +57,31 @@ class CloudEventSuite extends munit.FunSuite {
     assert(errors(valid ++ Json.obj("nested" -> Json.obj("a" -> 1))).contains("must be a string, a number or a boolean"))
     assert(errors(valid ++ Json.obj("data" -> "a", "data_base64" -> "YQ==")).contains("cannot be both there"))
     assert(errors(Json.arr()).contains("json object"))
+  }
+
+  test("structured: the attributes have no control characters, as the specification says; an event of a broker is read as it is") {
+    val json = Json.obj("specversion" -> "1.0", "id" -> "1", "source" -> "/s", "type" -> "t", "subject" -> "a\nb", "tenant" -> "a\u0085b", "data" -> "l1\nl2")
+    assertEquals(CloudEvent.read(json).left.map(_.split(", ").toSet), Left(Set("'subject' must not have control characters", "'tenant' must not have control characters")))
+    assertEquals(CloudEvent.readStored(json).map(_.subject), Right(Some("a\nb")))
+    assertEquals(CloudEvent.read(json - "subject" - "tenant").map(_.id), Right("1"))
+  }
+
+  test("an attribute as an http header: percent encoded, as the http binding says") {
+    assertEquals(CloudEvent.headerValue("/shop/orders?a=b#c"), "/shop/orders?a=b#c")
+    assertEquals(CloudEvent.headerValue("Euro € 😀"), "Euro%20%E2%82%AC%20%F0%9F%98%80")
+    assertEquals(CloudEvent.headerValue("100% \"sure\"\r\n"), "100%25%20%22sure%22%0D%0A")
+  }
+
+  test("webhooks: any event makes a request") {
+    val hook  = EventBrokerWebhook(EntityLocation.default, "w", "w", "", Seq.empty, Map.empty, connection = "c", endpoint = WebhookEndpoint(url = "https://example.com", mode = "binary"))
+    val event = CloudEvent("1", "/s", "t", datacontenttype = Some("text/plain\nx: y"), subject = Some("a\nb"), data = Some(ByteString("hello")), extensions = Map("tenant" -> JsString("é")))
+    val (headers, body, contentType) = WebhookRequest.build(hook, event, 1)
+    assertEquals(headers.toMap.get("ce-subject"), Some("a%0Ab"))
+    assertEquals(headers.toMap.get("ce-tenant"), Some("%C3%A9"))
+    assertEquals(contentType, "application/octet-stream")
+    assertEquals(body, ByteString("hello"))
+    assertEquals(WebhookRequest.build(hook, event.copy(datacontenttype = Some("text/plain; charset=utf-8")), 1)._3, "text/plain; charset=utf-8")
+    assertEquals(WebhookRequest.build(hook.copy(endpoint = hook.endpoint.copy(mode = "raw")), event, 1)._3, "application/octet-stream")
   }
 
   test("batch: every event, or the first one at fault") {

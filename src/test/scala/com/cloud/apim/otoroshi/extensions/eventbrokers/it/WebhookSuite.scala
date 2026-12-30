@@ -90,6 +90,25 @@ class WebhookSuite extends BrokerSuite {
     }
   }
 
+  test("binary: whatever is in the attributes of an event, it is delivered, and so are the next ones") {
+    val target = new WebhookTarget()
+    val topic  = uniq("encoded")
+    val run    = uniq("run")
+    def keyed(n: Int, key: String) = Json.obj("key" -> Json.obj("type" -> "text", "data" -> key), "value" -> Json.obj("type" -> "json", "data" -> message(n, run)))
+    val (status, lines) = Gateway.post(ingester, "/" + opts("topic" -> topic), Json.stringify(keyed(0, "a\nb é")), ctype = "application/vnd.cloud-apim-event-broker+json")
+    assertEquals(status, 200, lines.toString)
+    publish(topic, 1, run)
+    val id     = webhook(topic, Json.obj("url" -> target.url, "mode" -> "binary"))
+    try {
+      val got = deliveries(target, 2)
+      assertEquals(got.map(d => (Json.parse(d.body.toArray) \ "n").as[Int]).toSet, Set(0, 1))
+      assertEquals(got.flatMap(_.header("ce-partitionkey")), Seq("a%0Ab%20%C3%A9"))
+    } finally {
+      Gateway.deleteWebhook(id)
+      target.stop()
+    }
+  }
+
   test("an endpoint that fails is tried again, and gets the event once it answers") {
     // two 503 first
     val target = new WebhookTarget(n => if (n <= 2) StatusCodes.ServiceUnavailable else StatusCodes.OK)

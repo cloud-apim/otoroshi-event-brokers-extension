@@ -81,4 +81,22 @@ class PolicySuite extends BrokerSuite {
     assertEquals(lines.map(l => (l \ "published").as[Boolean]), Seq(true, false))
     assert((lines(1) \ "error_description").as[String].contains("cannot set 'topic'"), lines.toString)
   }
+
+  test("where a request says it goes is held to the same rules") {
+    val topic   = uniq("requests")
+    val options = Json.obj("topic" -> topic, "reply_to" -> uniq("replies"), "timeout" -> "1500")
+    val request = Json.obj("value" -> Json.obj("type" -> "json", "data" -> message(0, "r")), "vendor_metadata" -> Json.obj("topic" -> uniq("elsewhere")))
+    val legacy  = "application/vnd.cloud-apim-event-broker+json"
+    val route   = Gateway.brokerRoute[HttpEventsRequestReply](connection, Json.obj("options" -> options))
+    val (refused, why) = Gateway.post(route, "/", Json.stringify(request), ctype = legacy)
+    assertEquals(refused, 400, why.toString)
+    assert(why.toString.contains("cannot set 'topic'"), why.toString)
+    // nobody answers: published where the route says
+    assertEquals(Gateway.post(route, "/", Json.stringify(request - "vendor_metadata"), ctype = legacy)._1, 504)
+    assertEquals(numbers(Seq(read(topic))), Seq(0))
+    val open    = Gateway.brokerRoute[HttpEventsRequestReply](connection, Json.obj("options" -> options, "allowed_overrides" -> Json.arr("topic"), "allowed_topics" -> Json.arr("orders-*")))
+    val (denied, reason) = Gateway.post(open, "/", Json.stringify(request), ctype = legacy)
+    assertEquals(denied, 400, reason.toString)
+    assert(reason.toString.contains("cannot use"), reason.toString)
+  }
 }

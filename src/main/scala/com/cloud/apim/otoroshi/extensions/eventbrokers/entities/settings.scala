@@ -31,7 +31,7 @@ private[entities] final class Fields(json: JsObject, path: String, errors: mutab
 
   /** a value that will come from a vault: its format can only be checked once resolved */
   private def isSecretRef(value: JsValue): Boolean = value match {
-    case JsString(s) => s.contains("${vault://")
+    case JsString(s) => Fields.isSecretRef(s)
     case _           => false
   }
 
@@ -122,6 +122,8 @@ private[entities] final class Fields(json: JsObject, path: String, errors: mutab
 }
 
 private[entities] object Fields {
+  def isSecretRef(value: String): Boolean = value.contains("${vault://")
+
   def read[A](json: JsObject)(f: Fields => A): Either[Seq[String], A] = {
     val errors = mutable.ListBuffer.empty[String]
     val fields = new Fields(json, "", errors)
@@ -286,7 +288,7 @@ final case class KafkaSettings(
     sasl: KafkaSasl = KafkaSasl(),
     tls: KafkaTls = KafkaTls(),
     producer: KafkaProducer = KafkaProducer(),
-    /** raw kafka client properties, applied last */
+    /** raw kafka client properties, applied last: the ones KafkaProperties knows */
     properties: Map[String, String] = Map.empty
 ) extends BrokerSettings {
 
@@ -342,6 +344,8 @@ object KafkaSettings {
         jaasConfig = s.optString("jaas_config")
       )
     }
+    // what a vault holds is checked again as the client is built
+    sasl.jaasConfig.filterNot(Fields.isSecretRef).flatMap(KafkaProperties.refusedJaas).foreach(f.error("sasl.jaas_config", _))
     if (protocol.startsWith("SASL_") && sasl.jaasConfig.isEmpty && (sasl.username.isEmpty || sasl.password.isEmpty)) {
       f.error("sasl", s"$protocol needs a username and a password, or a jaas_config")
     }
@@ -363,6 +367,11 @@ object KafkaSettings {
     if (tls.keystorePath.isDefined && (tls.tls.clientCerts.nonEmpty || tls.tls.trustedCerts.nonEmpty)) {
       f.error("tls", "the certificates come from the store (client_certs, trusted_certs) or from files (keystore_path, truststore_path), not both")
     }
+    val properties = f.get[Map[String, String]]("properties", Map.empty)
+    properties.toSeq.sortBy(_._1).foreach { (name, value) =>
+      val refused = if (Fields.isSecretRef(value)) KafkaProperties.refusedName(name) else KafkaProperties.refused(name, value)
+      refused.foreach(f.error(s"properties.$name", _))
+    }
     KafkaSettings(
       bootstrapServers = servers,
       defaultTopic = f.optString("default_topic"),
@@ -370,7 +379,7 @@ object KafkaSettings {
       sasl = sasl,
       tls = tls,
       producer = f.obj("producer")(KafkaProducer.read),
-      properties = f.get[Map[String, String]]("properties", Map.empty)
+      properties = properties
     )
   }
 }

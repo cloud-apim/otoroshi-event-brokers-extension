@@ -123,7 +123,8 @@ Callers send the bearer of a key (`Authorization: Bearer otoapk_…`): it is sho
 
 ### Webhooks and settings
 
-- **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried.
+- **Webhooks**: push the events of a channel to a URL, structured, binary or raw, signed, retried. Their
+  dead letters go to a connection the workspace may use; a broker they go to cannot be deleted.
 - **Settings**: name, slug, keys required or not, browser origin (CORS), ip addresses, deletion.
 
 Deleting a workspace deletes its route first (nothing is served while the rest goes), then its keys,

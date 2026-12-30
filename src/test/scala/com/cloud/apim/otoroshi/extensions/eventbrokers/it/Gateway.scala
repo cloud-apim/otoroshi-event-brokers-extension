@@ -12,7 +12,7 @@ import org.apache.pekko.stream.scaladsl.{Flow, Framing, Keep, Sink, Source}
 import org.apache.pekko.util.ByteString
 import otoroshi.api.Otoroshi
 import otoroshi.events.OtoroshiEvent
-import otoroshi.models.{ApiKey, EntityLocation, RouteIdentifier, RoundRobin}
+import otoroshi.models.{ApiKey, EntityLocation, RouteIdentifier, RoundRobin, ServiceGroupIdentifier}
 import otoroshi.next.models.*
 import otoroshi.next.plugins.api.NgPluginHelper
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.EventBrokersExtension
@@ -169,8 +169,9 @@ object Gateway {
 
   val connectionsPath = "/apis/event-brokers.extensions.cloud-apim.com/v1/event-broker-connections"
 
-  private def connectionJson(id: String, kind: String, settings: JsObject): String = Json.stringify(
+  private def connectionJson(id: String, kind: String, settings: JsObject, tenant: String): String = Json.stringify(
     Json.obj(
+      "_loc"        -> Json.obj("tenant" -> tenant, "teams" -> Json.arr("default")),
       "id"          -> id,
       "name"        -> s"$kind connection",
       "description" -> "created by the integration tests",
@@ -196,9 +197,9 @@ object Gateway {
   def deleteConnectionsFrom(mark: Int): Unit =
     created.asScala.drop(mark).foreach(id => scala.util.Try(deleteConnection(id)))
 
-  def createConnection(kind: String, settings: JsObject, waitConnected: Boolean = true): String = {
+  def createConnection(kind: String, settings: JsObject, waitConnected: Boolean = true, tenant: String = "default"): String = {
     val id  = s"connection_${UUID.randomUUID()}"
-    val res = await(admin(connectionsPath).post(connectionJson(id, kind, settings)))
+    val res = await(admin(connectionsPath).post(connectionJson(id, kind, settings, tenant)))
     if (res.status > 299) throw new RuntimeException(s"could not create the connection: ${res.status} ${res.body}")
     created.add(id)
     eventually(s"connection $id in the extension state")(extension.states.connection(id).isDefined)
@@ -206,8 +207,8 @@ object Gateway {
     id
   }
 
-  def updateConnection(id: String, kind: String, settings: JsObject): Unit = {
-    val res = await(admin(s"$connectionsPath/$id").put(connectionJson(id, kind, settings)))
+  def updateConnection(id: String, kind: String, settings: JsObject, tenant: String = "default"): Unit = {
+    val res = await(admin(s"$connectionsPath/$id").put(connectionJson(id, kind, settings, tenant)))
     if (res.status > 299) throw new RuntimeException(s"could not update the connection: ${res.status} ${res.body}")
   }
 
@@ -297,6 +298,21 @@ object Gateway {
     if (res.status > 299) throw new RuntimeException(s"could not create the api key: ${res.status} ${res.body}")
     eventually(s"api key $id in the proxy state")(instance.env.proxyState.apikey(id).isDefined)
     (id, secret)
+  }
+
+  /** an api key of the admin api with these rights only (`{"tenant": "default:rw", "teams": ["a:rw"]}`): its client id and secret */
+  def createAdminApikey(rights: JsObject*): (String, String) = {
+    val apikey = ApiKey(
+      clientId = uniq("admin"),
+      clientSecret = uniq("secret"),
+      clientName = "narrow admin",
+      authorizedEntities = Seq(ServiceGroupIdentifier(instance.env.backOfficeGroupId)),
+      metadata = Map(ApiKey.accessRightsMetadataKey -> Json.stringify(JsArray(rights)))
+    )
+    val res    = await(admin("/api/apikeys").post(Json.stringify(apikey.json)))
+    if (res.status > 299) throw new RuntimeException(s"could not create the api key: ${res.status} ${res.body}")
+    eventually(s"api key ${apikey.clientId} in the proxy state")(instance.env.proxyState.apikey(apikey.clientId).isDefined)
+    (apikey.clientId, apikey.clientSecret)
   }
 
   /** the header a call of the api key sends */

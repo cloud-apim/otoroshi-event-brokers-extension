@@ -42,9 +42,11 @@ Every plugin points to a connection, and decides what its callers may ask:
   `duration`, `format`, `heartbeat`); the topic, the group, the start position, the delivery stay the
   route's. `["*"]` allows everything.
 - What a caller sends is never evaluated as an expression.
-- When the caller may name the topic (queue, channel, stream, address), `allowed_topics` holds the glob
-  patterns it must match (`["orders-*"]`); empty, any.
-- Where an event says it goes (the `vendor_metadata` of the legacy format) is held to the same rules.
+- When the caller may name the topic (queue, channel, stream, address, exchange, routing key, and where
+  the replies are: `reply_to`, `reply_options`), `allowed_topics` holds the glob patterns it must match
+  (`["orders-*"]`); empty, any.
+- Where an event says it goes (the `vendor_metadata` of the legacy format) is held to the same rules, on
+  every plugin that publishes.
 - `include_query` and `include_headers`: where the options of a caller are read from.
 
 The route's own security (api keys, JWT verification, authentication modules, quotas) applies
@@ -57,6 +59,6 @@ A plugin answers an error before streaming anything when it cannot serve the cal
 | Status | When |
 |---|---|
 | `400` | what the call got wrong: an option it may not set, no topic, something the broker cannot do |
-| `500` | the route points to a connection that does not exist |
+| `500` | the route points to a connection that does not exist, or to [the one of another organization](../connections/overview.md#who-may-use-a-connection) (`connection_not_allowed`) |
 | `502` | what the broker refused: a queue that does not exist, a subscription it would not open |
-| `503` | the connection is not connected on this node, with a `Retry-After` |
+| `503` | the connection is not connected on this node, with a `Retry-After`; or too many reply destinations are read at once (`too_many_reply_destinations`, [Request reply](./request-reply.md#how-replies-are-read)) |

@@ -63,9 +63,17 @@ object Ingest {
 
   /**
    * the events of the request, in order. invalid events are lefts: a body read at once that is not
-   * valid at all fails the future instead, it is answered with a 400
+   * valid at all fails the future instead, it is answered with a 400. where an event says it goes is
+   * under the same rules as the options of the caller, whatever is done of the event: `config` is the
+   * one of the call
    */
-  def events(request: NgPluginHttpRequest, route: NgRoute, opts: JsObject)(using
+  def events(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, opts: JsObject)(using
+      ec: ExecutionContext,
+      mat: Materializer
+  ): Future[Either[String, Source[Either[String, Outgoing], ?]]] =
+    read(request, route, opts).map(_.map(_.map(_.flatMap(o => CallOptions.check(config, o.routing).toLeft(o)))))
+
+  private def read(request: NgPluginHttpRequest, route: NgRoute, opts: JsObject)(using
       ec: ExecutionContext,
       mat: Materializer
   ): Future[Either[String, Source[Either[String, Outgoing], ?]]] = {

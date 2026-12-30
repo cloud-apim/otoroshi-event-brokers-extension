@@ -4,6 +4,7 @@ import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.{EventBrokerConn
 import org.apache.pekko.actor.{Cancellable, Scheduler}
 import org.apache.pekko.stream.scaladsl.Source
 import otoroshi.env.Env
+import otoroshi.models.{EntityLocation, TenantId}
 import play.api.libs.json.*
 import play.api.{Configuration, Logger}
 
@@ -102,6 +103,10 @@ sealed trait Unavailability {
 object Unavailability {
   final case class UnknownConnection(connectionId: String) extends Unavailability {
     def message: String = s"there is no event broker connection '$connectionId'"
+  }
+  /** the connection is there, and what asks for it (a route, a webhook, ...) belongs to another tenant */
+  final case class OtherTenant(connectionId: String) extends Unavailability {
+    def message: String = s"the event broker connection '$connectionId' belongs to another tenant"
   }
   final case class NotConnected(connectionId: String, status: ConnectionStatus) extends Unavailability {
     def message: String = s"the event broker connection '$connectionId' is ${status.state.name}${status.error.map(e => s": $e").getOrElse("")}"
@@ -374,6 +379,8 @@ final class ConnectionManager(
     override def reportFailure(cause: Throwable): Unit = logger.error("error in the event brokers io pool", cause)
   }
   private val slots                        = new TrieMap[String, ConnectionSlot]()
+  // as last synced: moving a connection does not make a new client, the one a handle holds may be older
+  private val locations                    = new TrieMap[String, EntityLocation]()
   private val ticker                       = new AtomicReference[Option[Cancellable]](None)
   private val stopped                      = new AtomicBoolean(false)
 
@@ -385,6 +392,7 @@ final class ConnectionManager(
   /** follows the connections of the extension state: called at every state sync */
   def sync(connections: Seq[EventBrokerConnection]): Unit = if (!stopped.get()) synchronized {
     connections.foreach { connection =>
+      locations.put(connection.id, connection.location)
       slots.get(connection.id) match {
         case Some(slot) if slot.hash.contains(connection.hash) => ()
         case Some(slot)                                        => slot.offer(connection)
@@ -395,11 +403,25 @@ final class ConnectionManager(
       }
     }
     val ids = connections.map(_.id).toSet
-    slots.keySet.diff(ids).foreach(id => slots.remove(id).foreach(_.remove(settings.retireGracePeriod)))
+    slots.keySet.diff(ids).foreach { id =>
+      slots.remove(id).foreach(_.remove(settings.retireGracePeriod))
+      locations.remove(id)
+    }
   }
 
   def acquire(id: String): Either[Unavailability, ClientLease] =
     slots.get(id).toRight(Unavailability.UnknownConnection(id)).flatMap(_.acquire())
+
+  /**
+   * for what names a connection and is written by somebody (a route, a webhook, an exporter, a workflow): where it is
+   * says which connections it may use, the ones of its tenant and the ones shared with every tenant
+   */
+  def acquire(id: String, from: EntityLocation): Either[Unavailability, ClientLease] =
+    if (allows(id, from)) acquire(id) else Left(Unavailability.OtherTenant(id))
+
+  /** whether what is in `from` may use this connection. true for one that does not exist: `acquire` says so */
+  def allows(id: String, from: EntityLocation): Boolean =
+    locations.get(id).forall(ConnectionManager.reachable(_, from))
 
   def status(id: String): Option[ConnectionStatus] = slots.get(id).flatMap(_.status)
 
@@ -462,6 +484,10 @@ final class ConnectionManager(
 }
 
 object ConnectionManager {
+
+  /** whether what is in `from` may use a connection that is in `connection`: the same tenant, or one of them in every tenant */
+  def reachable(connection: EntityLocation, from: EntityLocation): Boolean =
+    connection.tenant.value == TenantId.all.value || from.tenant.value == TenantId.all.value || connection.tenant.value == from.tenant.value
 
   /** a readable cause: the innermost message, which is where broker clients put the useful part */
   def describe(e: Throwable): String = {

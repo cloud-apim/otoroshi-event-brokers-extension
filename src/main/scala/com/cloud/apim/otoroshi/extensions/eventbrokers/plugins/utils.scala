@@ -27,8 +27,8 @@ import scala.util.{Failure, Success, Try}
  *  - `allowed_overrides`: the options a caller may set or change, with `x-ca-event-broker-opts-*`
  *    query params and headers. `*` allows them all. by default only what shapes the caller's own
  *    response (`take`, `drop`, `duration`, `format`, `heartbeat`): anything else is refused with a 400
- *  - `allowed_topics`: glob patterns (`orders-*`) the topics, queues and channels a caller names must
- *    match, when it may name them. empty: any
+ *  - `allowed_topics`: glob patterns (`orders-*`) the topics, queues, channels, exchanges, routing keys
+ *    and reply destinations a caller names must match, when it may name them. empty: any
  */
 case class EventBrokerPluginConfig(
     ref: String,
@@ -84,7 +84,7 @@ object EventBrokerPluginConfig {
     )),
     "allowed_topics" -> Json.obj("type" -> "array", "props" -> Json.obj(
       "label" -> "Topics the caller may name",
-      "help" -> "Glob patterns like orders-*. Empty: any"
+      "help" -> "Glob patterns like orders-*, for the queues, exchanges, routing keys and reply destinations too. Empty: any"
     )),
     "include_query" -> Json.obj("type" -> "bool", "props" -> Json.obj("label" -> "Read the caller's options from the query")),
     "include_headers" -> Json.obj("type" -> "bool", "props" -> Json.obj("label" -> "Read the caller's options from the headers")),
@@ -105,8 +105,14 @@ object EventBrokerPluginConfig {
 /** what a call may ask, under the configuration of its plugin */
 object CallOptions {
 
-  /** the options that name what to read or where to write: checked against `allowed_topics` */
-  val TopicOptions: Set[String] = Set("topic", "topics", "queue", "channel", "stream", "address")
+  /** the options that name what to read or where to write, the replies included: checked against `allowed_topics` */
+  val TopicOptions: Set[String] = Set("topic", "topics", "queue", "channel", "stream", "address", "reply_to", "response_topic")
+
+  /** the ones of rabbitmq, each a single name (a comma is part of it): checked against `allowed_topics` too */
+  val ExchangeOptions: Set[String] = Set("exchange", "routing_key")
+
+  /** json, the options of the subscription to the replies: what it names is checked against `allowed_topics` too */
+  val ReplyOptions = "reply_options"
 
   def allows(config: EventBrokerPluginConfig, option: String): Boolean =
     config.allowedOverrides.contains("*") || config.allowedOverrides.contains(option)
@@ -117,14 +123,36 @@ object CallOptions {
   def topicAllowed(config: EventBrokerPluginConfig, topic: String): Boolean =
     config.allowedTopics.isEmpty || config.allowedTopics.exists(p => glob(p).matches(topic))
 
+  /** what options name: topics, queues, channels, exchanges, ... */
+  private def named(options: Map[String, String]): Seq[String] = options.toSeq.sortBy(_._1).flatMap {
+    case (k, v) if TopicOptions.contains(k)    => v.split(",").toSeq.map(_.trim).filter(_.nonEmpty)
+    case (k, v) if ExchangeOptions.contains(k) => Seq(v).filter(_.nonEmpty)
+    case _                                     => Seq.empty
+  }
+
+  /** what is wrong with the options of the replies a caller sets: they are not completed by the ones of the route */
+  private def checkReplies(config: EventBrokerPluginConfig, value: String): Either[String, Seq[String]] =
+    Try(Json.parse(value)).toOption.collect { case o: JsObject => o } match {
+      case None    => Left(s"$ReplyOptions is a json object")
+      case Some(o) =>
+        val names = named(o.value.toMap.map {
+          case (k, JsString(s)) => k -> s
+          case (k, other)       => k -> other.toString
+        })
+        if (config.allowedTopics.nonEmpty && names.isEmpty) Left(s"$ReplyOptions must say where the replies are") else Right(names)
+    }
+
   /** what is wrong with options a caller (or an event) sets, if anything */
   def check(config: EventBrokerPluginConfig, asked: Map[String, String]): Option[String] = {
     val refused = asked.keys.filterNot(allows(config, _)).toSeq.sorted
-    val topics  = asked.collect { case (k, v) if TopicOptions.contains(k) => v.split(",").map(_.trim).filter(_.nonEmpty).toSeq }.flatten
-    val denied  = topics.filterNot(topicAllowed(config, _))
     if (refused.nonEmpty) Some(s"the caller cannot set ${refused.map(o => s"'$o'").mkString(", ")}")
-    else if (denied.nonEmpty) Some(s"the caller cannot use ${denied.map(t => s"'$t'").mkString(", ")}")
-    else None
+    else
+      asked.get(ReplyOptions).map(checkReplies(config, _)).getOrElse(Right(Seq.empty)) match {
+        case Left(error)    => Some(error)
+        case Right(replies) =>
+          val denied = (named(asked) ++ replies).distinct.filterNot(topicAllowed(config, _))
+          Option.when(denied.nonEmpty)(s"the caller cannot use ${denied.map(t => s"'$t'").mkString(", ")}")
+      }
   }
 
   /** what the caller asks: the prefixed query params and headers, wherever the plugin reads them */
@@ -168,11 +196,15 @@ object PluginUtils {
     Results.InternalServerError(Json.obj("error" -> "internal_server_error", "error_description" -> "extension not available"))
   )
 
-  /** a route pointing to a connection that does not exist is misconfigured; one that is not connected (yet) is not */
+  /** a route pointing to a connection that does not exist, or that is not for its tenant, is misconfigured; one that is not connected (yet) is not */
   def unavailable(reason: Unavailability): NgProxyEngineError = reason match {
     case Unavailability.UnknownConnection(_) =>
       NgProxyEngineError.NgResultProxyEngineError(
         Results.InternalServerError(Json.obj("error" -> "connection_not_found", "error_description" -> reason.message))
+      )
+    case Unavailability.OtherTenant(_)       =>
+      NgProxyEngineError.NgResultProxyEngineError(
+        Results.InternalServerError(Json.obj("error" -> "connection_not_allowed", "error_description" -> reason.message))
       )
     case notConnected: Unavailability.NotConnected =>
       NgProxyEngineError.NgResultProxyEngineError(

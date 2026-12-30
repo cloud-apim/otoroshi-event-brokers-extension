@@ -2,9 +2,10 @@ package com.cloud.apim.otoroshi.extensions.eventbrokers.it
 
 import com.cloud.apim.otoroshi.extensions.eventbrokers.EventBrokersWorkflows
 import otoroshi.events.{CustomDataExporterContext, ExportResult}
-import otoroshi.next.workflow.WorkflowFunction
+import otoroshi.next.workflow.{WorkflowAdminExtension, WorkflowFunction, WorkflowRun}
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.*
 import play.api.libs.json.*
+import play.api.libs.ws.DefaultBodyWritables.writeableOf_String
 
 import scala.concurrent.duration.*
 
@@ -76,6 +77,33 @@ class IntegrationsSuite extends BrokerSuite {
     assertEquals(numbers(events), Seq(3))
     assertEquals((events.head \ "type").as[String], "com.acme.thing")
     assert(await(publish.call(Json.obj("options" -> Json.obj()))).isLeft)
+  }
+
+  test("workflow functions: a workflow uses the connections of its tenant") {
+    implicit val env: otoroshi.env.Env = Gateway.instance.env
+    def workflow(tenant: String): WorkflowRun = {
+      val id  = uniq("workflow")
+      val res = await(Gateway.admin("/apis/plugins.otoroshi.io/v1/workflows").post(Json.stringify(Json.obj(
+        "_loc"        -> Json.obj("tenant" -> tenant, "teams" -> Json.arr("default")),
+        "id"          -> id,
+        "name"        -> id,
+        "description" -> "",
+        "tags"        -> Json.arr(),
+        "metadata"    -> Json.obj(),
+        "config"      -> Json.obj("kind" -> "workflow", "steps" -> Json.arr())
+      ))))
+      assert(res.status < 300, s"${res.status} ${res.body}")
+      eventually("the workflow in the state")(env.adminExtensions.extension[WorkflowAdminExtension].exists(_.workflow(id).isDefined))
+      WorkflowRun(id = uniq("run"), attrs = otoroshi.utils.TypedMap.empty, env = env, workflow_ref = id, workflow = Json.obj())
+    }
+    val args    = Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> uniq("workflow")), "data" -> message(0, "wf"))
+    val publish = WorkflowFunction.get(EventBrokersWorkflows.Publish).get
+    val consume = WorkflowFunction.get(EventBrokersWorkflows.Consume).get
+    val ours    = workflow("default")
+    val theirs  = workflow("elsewhere")
+    assertEquals(await(publish.callWithRun(args)(using env, summon, ours)).map(r => (r \ "published").as[Boolean]), Right(true))
+    assert(await(publish.callWithRun(args)(using env, summon, theirs)).left.exists(_.message.contains("another tenant")))
+    assert(await(consume.callWithRun(args)(using env, summon, theirs)).left.exists(_.message.contains("another tenant")))
   }
 
   /** answers each request of `requests` on `replies`, with its data echoed, until `count` are answered */

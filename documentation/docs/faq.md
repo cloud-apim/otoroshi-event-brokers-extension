@@ -28,7 +28,8 @@ events, groups).
 ## Can a caller read any topic?
 
 Not unless the route says so. By default a caller can only shape its own response; the topic is the
-route's. With `allowed_overrides: ["topic"]`, `allowed_topics` restricts the topics to glob patterns.
+route's. With `allowed_overrides: ["topic"]`, `allowed_topics` restricts the topics to glob patterns (and
+the queues, exchanges, routing keys and reply destinations a caller may name).
 The route's own security applies first.
 
 ## Does it work in a cluster?

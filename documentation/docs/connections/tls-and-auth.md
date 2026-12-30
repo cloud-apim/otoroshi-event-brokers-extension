@@ -41,7 +41,7 @@ of their own, in a temporary directory, removed with them.
 
 | Broker | How |
 |---|---|
-| Kafka | SASL: `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512` with a `username` and a `password`, or a whole `jaas_config` (`OAUTHBEARER`, `GSSAPI`) |
+| Kafka | SASL: `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512` with a `username` and a `password`, or a whole `jaas_config` (`OAUTHBEARER`; `GSSAPI` needs [a setting of the gateway](./kafka.md#other-properties)) |
 | RabbitMQ | `username`, `password` (and the `virtual_host`) |
 | Pulsar | `auth`: a token (a JWT), or `basic` |
 | Redis | an ACL user: `username` and `password`, or the `password` of the `default` user |

@@ -9,6 +9,9 @@ The extension adds two functions to Otoroshi
 [workflows](https://maif.github.io/otoroshi/manual/docs/topics/workflows), in the *Cloud APIM - Event
 brokers* category.
 
+A workflow uses the connections of its organization, and those of all of them
+([Connections](../connections/overview.md#who-may-use-a-connection)).
+
 ## Publish
 
 `extensions.com.cloud-apim.event-brokers.publish`

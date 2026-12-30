@@ -55,4 +55,32 @@ class PluginConfigSuite extends munit.FunSuite {
     // a pattern is a glob, nothing else: regex characters are plain characters
     assert(!CallOptions.topicAllowed(EventBrokerPluginConfig("c1", allowedTopics = Seq("a.b")), "axb"))
   }
+
+  test("the exchanges, the routing keys and the reply destinations are held to the same patterns") {
+    val config = EventBrokerPluginConfig("c1", allowedOverrides = Seq("*"), allowedTopics = Seq("orders-*", "orders.*"))
+    assertEquals(CallOptions.check(config, Map("exchange" -> "orders-x", "routing_key" -> "orders.created")), None)
+    assertEquals(CallOptions.check(config, Map("exchange" -> "payroll", "routing_key" -> "orders.created")), Some("the caller cannot use 'payroll'"))
+    assertEquals(CallOptions.check(config, Map("routing_key" -> "payroll")), Some("the caller cannot use 'payroll'"))
+    // a routing key is a name, commas included; the default exchange has none
+    assertEquals(CallOptions.check(config, Map("routing_key" -> "orders.a,payroll")), None)
+    assertEquals(CallOptions.check(config, Map("routing_key" -> "payroll,orders.a")), Some("the caller cannot use 'payroll,orders.a'"))
+    assertEquals(CallOptions.check(config, Map("exchange" -> "", "routing_key" -> "orders.a")), None)
+    assertEquals(CallOptions.check(config, Map("reply_to" -> "orders-replies")), None)
+    assertEquals(CallOptions.check(config, Map("reply_to" -> "payroll")), Some("the caller cannot use 'payroll'"))
+    assertEquals(CallOptions.check(config, Map("response_topic" -> "payroll")), Some("the caller cannot use 'payroll'"))
+    // no pattern, no limit
+    assertEquals(CallOptions.check(config.copy(allowedTopics = Seq.empty), Map("exchange" -> "payroll", "reply_to" -> "payroll")), None)
+  }
+
+  test("what the reply options of a caller name is held to the same patterns") {
+    val config = EventBrokerPluginConfig("c1", allowedOverrides = Seq("reply_options"), allowedTopics = Seq("orders-*"))
+    def check(options: String) = CallOptions.check(config, Map("reply_options" -> options))
+    assertEquals(check("""{"topic": "orders-replies", "group": "g"}"""), None)
+    assertEquals(check("""{"queue": "payroll"}"""), Some("the caller cannot use 'payroll'"))
+    assertEquals(check("""{"exchange": "orders-x", "routing_key": "payroll"}"""), Some("the caller cannot use 'payroll'"))
+    assertEquals(check("""{"topic": 12}"""), Some("the caller cannot use '12'"))
+    assertEquals(check("{}"), Some("reply_options must say where the replies are"))
+    assertEquals(check("orders-replies"), Some("reply_options is a json object"))
+    assertEquals(CallOptions.check(config.copy(allowedTopics = Seq.empty), Map("reply_options" -> "{}")), None)
+  }
 }

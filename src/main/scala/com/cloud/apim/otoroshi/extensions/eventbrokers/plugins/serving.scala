@@ -18,7 +18,7 @@ import play.api.mvc.{RequestHeader, Results}
 import java.util.UUID
 import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
-import scala.util.Try
+import scala.util.{Failure, Try}
 import scala.util.control.NonFatal
 
 /**
@@ -33,11 +33,11 @@ object Serving {
   private def extension(using env: Env): Either[NgProxyEngineError, EventBrokersExtension] =
     env.adminExtensions.extension[EventBrokersExtension].toRight(PluginUtils.extensionNotAvailable)
 
-  private def leased(config: EventBrokerPluginConfig)(f: (EventBrokersExtension, ClientLease) => Answer)(using env: Env): Answer =
+  private def leased(config: EventBrokerPluginConfig, route: NgRoute)(f: (EventBrokersExtension, ClientLease) => Answer)(using env: Env): Answer =
     extension match {
       case Left(error)      => Future.successful(Left(error))
       case Right(extension) =>
-        extension.connections.acquire(config.ref) match {
+        extension.connections.acquire(config.ref, route.location) match {
           case Left(reason) => Future.successful(Left(PluginUtils.unavailable(reason)))
           case Right(lease) => f(extension, lease)
         }
@@ -58,17 +58,15 @@ object Serving {
   ): Answer =
     if (extension.isRight && !request.hasBody) Future.successful(Left(PluginUtils.badRequest("no body provided")))
     else
-      leased(config) { (_, lease) =>
+      leased(config, route) { (_, lease) =>
         PluginUtils.withOptions(config, request, attrs, lease) { opts =>
-          Ingest.events(request, route, opts).map {
+          Ingest.events(config, request, route, opts).map {
             case Left(error)   =>
               lease.release()
               Left(PluginUtils.badRequest(error))
             case Right(events) =>
-              // where an event says it goes is under the same rules as the options of the caller
-              val allowed = events.map(_.flatMap(o => CallOptions.check(config, o.routing).toLeft(o)))
               // each event within the quota of the events published of the caller, when a plugin of the route says one
-              val counted = allowed.mapAsync(1) {
+              val counted = events.mapAsync(1) {
                 case Right(o) => MessageQuota.take(attrs, MessageQuota.Direction.Published).map(_.toLeft(o))
                 case left     => Future.successful(left)
               }
@@ -83,7 +81,7 @@ object Serving {
       env: Env,
       ec: ExecutionContext
   ): Answer =
-    leased(config) { (_, lease) =>
+    leased(config, route) { (_, lease) =>
       PluginUtils.withOptions(config, request, attrs, lease) { opts =>
         val kind = lease.client.config.kind
         OutputFormat.from(opts) match {
@@ -113,7 +111,7 @@ object Serving {
       env: Env,
       ec: ExecutionContext
   ): Answer =
-    leased(config) { (_, lease) =>
+    leased(config, route) { (_, lease) =>
       PluginUtils.withOptions(config, request, attrs, lease) { opts =>
         val kind        = lease.client.config.kind
         // what a client reconnecting got last: a broker that can replay resumes right after it
@@ -172,7 +170,7 @@ object Serving {
       ec: ExecutionContext,
       mat: Materializer
   ): Answer =
-    leased(config) { (extension, lease) =>
+    leased(config, route) { (extension, lease) =>
       PluginUtils.withOptions(config, request, attrs, lease) { opts =>
         val replyTo      = opts.select("reply_to").asOpt[String].filter(_.trim.nonEmpty)
         val replyOptions = opts
@@ -187,56 +185,68 @@ object Serving {
             lease.release()
             Future.successful(Left(PluginUtils.badRequest("reply_to is required: where the service answering sends its replies")))
           case (Some(replyTo), Some(replyOptions)) =>
-            val listener = extension.replies.listener(config.ref, replyOptions)
-            Ingest.events(request, route, opts).flatMap {
-              case Left(why)     =>
+            single(config, request, route, opts, attrs).andThen { case Failure(_) => lease.release() }.flatMap {
+              case Left(refused)   =>
                 lease.release()
-                Future.successful(Left(PluginUtils.badRequest(why)))
-              case Right(events) =>
-                events.runWith(Sink.headOption).flatMap {
-                  case None                  =>
+                Future.successful(Left(refused))
+              case Right(outgoing) =>
+                val correlationId = UUID.randomUUID().toString
+                // the replies are only read for a request that goes out
+                extension.replies.expect(lease.client, replyOptions, correlationId, timeout) match {
+                  case Left(why)                =>
                     lease.release()
-                    Future.successful(Left(PluginUtils.badRequest("no event in the request")))
-                  case Some(Left(why))       =>
-                    lease.release()
-                    Future.successful(Left(PluginUtils.badRequest(why)))
-                  case Some(Right(outgoing)) => MessageQuota.take(attrs, MessageQuota.Direction.Published).flatMap {
-                   case Some(reason) =>
-                    lease.release()
-                    Future.successful(Left(error(429, "quota_exceeded", reason)))
-                   case None =>
-                    val correlationId = UUID.randomUUID().toString
-                    val event         = outgoing.event.copy(extensions = outgoing.event.extensions ++ Map("correlationid" -> JsString(correlationId), "replyto" -> JsString(replyTo)))
+                    Future.successful(Left(error(503, "too_many_reply_destinations", why)))
+                  case Right((listener, reply)) =>
+                    val event     = outgoing.event.copy(extensions = outgoing.event.extensions ++ Map("correlationid" -> JsString(correlationId), "replyto" -> JsString(replyTo)))
                     // the fields of the brokers that have them
-                    val routing       = outgoing.routing ++ Map("reply_to" -> replyTo, "correlation_id" -> correlationId, "response_topic" -> replyTo)
-                    val reply         = listener.expect(correlationId, timeout)
+                    val routing   = outgoing.routing ++ Map("reply_to" -> replyTo, "correlation_id" -> correlationId, "response_topic" -> replyTo)
                     // a broker that replays reads the replies from before they could be read
-                    val ready         = if (ReplyListener.fromDate(lease.client)) Future.unit else listener.whenReady(timeout)
-                    val published     = ready.flatMap { _ =>
+                    val ready     = if (ReplyListener.fromDate(lease.client)) Future.unit else listener.whenReady(timeout)
+                    val published = ready.flatMap { _ =>
                       lease.releasing(PluginUtils.publishAll(lease.client, Source.single(Right(Outgoing(event, routing))), opts, scopeOf(route, channel, attrs, "request")).runWith(Sink.head))
                     }
-                    published
-                      .flatMap { result =>
-                        if (!(result \ "published").asOpt[Boolean].contains(true)) {
-                          listener.forget(correlationId)
-                          Future.successful(Left(error(502, "publish_error", (result \ "error_description").asOpt[String].getOrElse("the request could not be published"))))
-                        } else
-                          reply.map { event =>
-                            val status = event.extension("status").flatMap(_.toIntOption).getOrElse(200)
-                            val body   = event.data.getOrElse(ByteString.empty)
-                            answer(Results.Status(status)(body).as(event.datacontenttype.getOrElse("application/octet-stream")).withHeaders("X-Correlation-Id" -> correlationId))
-                          }
-                      }
-                      .recover {
-                        case e: java.util.concurrent.TimeoutException => Left(error(504, "no_reply", e.getMessage))
-                        case NonFatal(e)                              => Left(error(502, "request_reply_error", ConnectionManager.describe(e)))
-                      }
-                  }
+                    answerWith(reply, published, correlationId, listener)
                 }
             }
         }
       }
     }
+
+  /** the event of a request, the first of its body: under the rules of the call, and within the quota of its caller */
+  private def single(config: EventBrokerPluginConfig, request: NgPluginHttpRequest, route: NgRoute, opts: JsObject, attrs: TypedMap)(using
+      env: Env,
+      ec: ExecutionContext,
+      mat: Materializer
+  ): Future[Either[NgProxyEngineError, Outgoing]] =
+    Ingest.events(config, request, route, opts).flatMap {
+      case Left(why)     => Future.successful(Left(PluginUtils.badRequest(why)))
+      case Right(events) =>
+        events.runWith(Sink.headOption).flatMap {
+          case None                  => Future.successful(Left(PluginUtils.badRequest("no event in the request")))
+          case Some(Left(why))       => Future.successful(Left(PluginUtils.badRequest(why)))
+          case Some(Right(outgoing)) =>
+            MessageQuota.take(attrs, MessageQuota.Direction.Published).map(_.map(reason => error(429, "quota_exceeded", reason)).toLeft(outgoing))
+        }
+    }
+
+  /** once the request is published, the data of its reply */
+  private def answerWith(reply: Future[CloudEvent], published: Future[JsObject], correlationId: String, listener: ReplyListener)(using ec: ExecutionContext): Answer =
+    published
+      .flatMap { result =>
+        if (!(result \ "published").asOpt[Boolean].contains(true)) {
+          listener.forget(correlationId)
+          Future.successful(Left(error(502, "publish_error", (result \ "error_description").asOpt[String].getOrElse("the request could not be published"))))
+        } else
+          reply.map { event =>
+            val status = event.extension("status").flatMap(_.toIntOption).getOrElse(200)
+            val body   = event.data.getOrElse(ByteString.empty)
+            answer(Results.Status(status)(body).as(event.datacontenttype.getOrElse("application/octet-stream")).withHeaders("X-Correlation-Id" -> correlationId))
+          }
+      }
+      .recover {
+        case e: java.util.concurrent.TimeoutException => Left(error(504, "no_reply", e.getMessage))
+        case NonFatal(e)                              => Left(error(502, "request_reply_error", ConnectionManager.describe(e)))
+      }
 
   /**
    * A websocket: what the client sends is published with `in`, what the subscription of `out` delivers
@@ -252,7 +262,7 @@ object Serving {
         def lease(config: Option[EventBrokerPluginConfig]): Either[Unavailability, Option[ClientLease]] =
           config match {
             case None    => Right(None)
-            case Some(c) => extension.connections.acquire(c.ref).map(Some(_))
+            case Some(c) => extension.connections.acquire(c.ref, route.location).map(Some(_))
           }
         (lease(in), lease(out)) match {
           case (Left(reason), leaseOut)          =>

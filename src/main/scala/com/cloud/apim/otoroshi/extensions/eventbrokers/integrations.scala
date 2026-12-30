@@ -5,7 +5,8 @@ import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.util.ByteString
 import otoroshi.env.Env
-import otoroshi.next.workflow.{WorkflowError, WorkflowFunction}
+import otoroshi.models.EntityLocation
+import otoroshi.next.workflow.{WorkflowAdminExtension, WorkflowError, WorkflowFunction, WorkflowRun}
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.EventBrokersExtension
 import play.api.libs.json.*
 
@@ -39,16 +40,19 @@ object Integrations {
   def extension(using env: Env): Either[String, EventBrokersExtension] =
     env.adminExtensions.extension[EventBrokersExtension].toRight("the event brokers extension is not enabled")
 
+  private def lease(connection: String, from: Option[EntityLocation])(using env: Env): Either[String, ClientLease] =
+    extension.flatMap(e => from.map(e.connections.acquire(connection, _)).getOrElse(e.connections.acquire(connection)).left.map(_.message))
+
   /**
    * publishes events through a connection: one result per event. `raw`: their data alone, without the
-   * cloudevents binding of the broker (no attributes anywhere)
+   * cloudevents binding of the broker (no attributes anywhere). `from`: where what publishes is, when it is known
    */
-  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, raw: Boolean = false, access: String = "workflow")(using
+  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, raw: Boolean = false, access: String = "workflow", from: Option[EntityLocation] = None)(using
       env: Env,
       ec: ExecutionContext
   ): Future[Either[String, Seq[JsObject]]] = {
     given Materializer = env.otoroshiMaterializer
-    extension.flatMap(_.connections.acquire(connection).left.map(_.message)) match {
+    lease(connection, from) match {
       case Left(error)  => Future.successful(Left(error))
       case Right(lease) =>
         val published =
@@ -63,9 +67,9 @@ object Integrations {
   }
 
   /** reads at most `take` events within `within`, acking each one as it is handed over */
-  def consume(connection: String, options: JsObject, take: Int, within: FiniteDuration)(using env: Env, ec: ExecutionContext): Future[Either[String, Seq[JsObject]]] = {
+  def consume(connection: String, options: JsObject, take: Int, within: FiniteDuration, from: Option[EntityLocation] = None)(using env: Env, ec: ExecutionContext): Future[Either[String, Seq[JsObject]]] = {
     given Materializer = env.otoroshiMaterializer
-    extension.flatMap(_.connections.acquire(connection).left.map(_.message)) match {
+    lease(connection, from) match {
       case Left(error)  => Future.successful(Left(error))
       case Right(lease) =>
         val client = lease.client
@@ -128,14 +132,19 @@ class EventBrokersPublishFunction extends WorkflowFunction {
       })
       .getOrElse(Left("nothing to publish: give an event, events or data"))
 
-  override def call(args: JsObject)(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] =
+  override def callWithRun(args: JsObject)(using env: Env, ec: ExecutionContext, wfr: WorkflowRun): Future[Either[WorkflowError, JsValue]] =
+    run(args, EventBrokersWorkflows.locationOf(wfr))
+
+  override def call(args: JsObject)(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] = run(args, None)
+
+  private def run(args: JsObject, from: Option[EntityLocation])(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] =
     (args \ "connection").asOpt[String] match {
       case None             => Future.successful(Left(WorkflowError("connection is required")))
       case Some(connection) =>
         events(args) match {
           case Left(error)   => Future.successful(Left(WorkflowError(error)))
           case Right(events) =>
-            Integrations.publish(connection, events, (args \ "options").asOpt[JsObject].getOrElse(Json.obj())).map {
+            Integrations.publish(connection, events, (args \ "options").asOpt[JsObject].getOrElse(Json.obj()), from = from).map {
               case Left(error)    => Left(WorkflowError(error))
               case Right(results) => Right(Json.obj("results" -> results, "published" -> results.forall(r => (r \ "published").asOpt[Boolean].contains(true))))
             }
@@ -163,7 +172,12 @@ class EventBrokersConsumeFunction extends WorkflowFunction {
     )
   ))
 
-  override def call(args: JsObject)(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] =
+  override def callWithRun(args: JsObject)(using env: Env, ec: ExecutionContext, wfr: WorkflowRun): Future[Either[WorkflowError, JsValue]] =
+    run(args, EventBrokersWorkflows.locationOf(wfr))
+
+  override def call(args: JsObject)(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] = run(args, None)
+
+  private def run(args: JsObject, from: Option[EntityLocation])(using env: Env, ec: ExecutionContext): Future[Either[WorkflowError, JsValue]] =
     (args \ "connection").asOpt[String] match {
       case None             => Future.successful(Left(WorkflowError("connection is required")))
       case Some(connection) =>
@@ -174,7 +188,7 @@ class EventBrokersConsumeFunction extends WorkflowFunction {
           case JsString(s) => JsString(s)
           case other       => JsString(other.toString)
         }.toMap)
-        Integrations.consume(connection, opts, take, within).map {
+        Integrations.consume(connection, opts, take, within, from).map {
           case Left(error)   => Left(WorkflowError(error))
           case Right(events) => Right(Json.obj("events" -> events))
         }
@@ -184,6 +198,10 @@ class EventBrokersConsumeFunction extends WorkflowFunction {
 object EventBrokersWorkflows {
   val Publish = "extensions.com.cloud-apim.event-brokers.publish"
   val Consume = "extensions.com.cloud-apim.event-brokers.consume"
+
+  /** where the workflow of a run is: none for one that is not saved */
+  def locationOf(run: WorkflowRun)(using env: Env): Option[EntityLocation] =
+    env.adminExtensions.extension[WorkflowAdminExtension].flatMap(_.workflow(run.workflow_ref)).map(_.location)
 
   def register(): Unit = {
     WorkflowFunction.registerFunction(Publish, new EventBrokersPublishFunction())

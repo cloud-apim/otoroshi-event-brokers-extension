@@ -1,6 +1,5 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers.it
 
-import otoroshi.models.{ApiKey, ServiceGroupIdentifier}
 import otoroshi.next.models.NgRoute
 import play.api.libs.json.*
 import play.api.libs.ws.DefaultBodyWritables.writeableOf_String
@@ -149,6 +148,34 @@ class StudioApiSuite extends BrokerSuite {
     assertEquals(ok(call("GET", s"/workspaces/$id/channels")).as[Seq[JsValue]], Seq.empty)
   }
 
+  test("the dead letters of a webhook go where its workspace may write, and hold on to their connection") {
+    val ws      = newWorkspace()
+    val id      = (ws \ "id").as[String]
+    val other   = (newWorkspace() \ "id").as[String]
+    val redis   = Json.obj("broker" -> "redis", "settings" -> Json.obj("uri" -> Brokers.redisUri, "mode" -> "streams"))
+    def connection(of: String, name: String) = (ok(call("POST", s"/workspaces/$of/connections", redis ++ Json.obj("name" -> name)), 201) \ "id").as[String]
+    val read    = connection(id, "read")
+    val dead    = connection(id, "dead")
+    val theirs  = connection(other, "theirs")
+    val shared  = Gateway.createConnection("redis", Json.obj("uri" -> Brokers.redisUri, "mode" -> "streams"))
+    ok(call("POST", s"/workspaces/$id/channels", Json.obj("name" -> "orders", "connection" -> read, "options" -> Json.obj("stream" -> uniq("events")))), 201)
+    def webhook(connection: String) = Json.obj(
+      "name"        -> "crm",
+      "channel"     -> "orders",
+      "enabled"     -> false,
+      "endpoint"    -> Json.obj("url" -> "https://crm.example.com/hooks"),
+      "dead_letter" -> Json.obj("connection" -> connection, "options" -> Json.obj("stream" -> "dead"))
+    )
+    val refused = call("POST", s"/workspaces/$id/webhooks", webhook(theirs))
+    assertEquals(refused.status, 400, refused.body)
+    ok(call("POST", s"/workspaces/$id/webhooks", webhook(shared)), 201)
+    val wid     = (ok(call("POST", s"/workspaces/$id/webhooks", webhook(dead)), 201) \ "id").as[String]
+    assertEquals(call("PUT", s"/workspaces/$id/webhooks/$wid", webhook(theirs)).status, 400)
+    assertEquals(call("DELETE", s"/workspaces/$id/connections/$dead").status, 409)
+    ok(call("DELETE", s"/workspaces/$id/webhooks/$wid"), 204)
+    ok(call("DELETE", s"/workspaces/$id/connections/$dead"), 204)
+  }
+
   test("settings: keys, cors, ip addresses, on the route") {
     val ws    = newWorkspace()
     val id    = (ws \ "id").as[String]
@@ -200,18 +227,8 @@ class StudioApiSuite extends BrokerSuite {
   }
 
   test("a caller sees and changes only the workspaces its rights cover") {
-    val id     = (newWorkspace() \ "id").as[String]
-    val rights = Json.stringify(Json.arr(Json.obj("tenant" -> "default:rw", "teams" -> Json.arr("somebody-else:rw"))))
-    val apikey = ApiKey(
-      clientId = uniq("narrow"),
-      clientSecret = uniq("secret"),
-      clientName = "narrow admin",
-      authorizedEntities = Seq(ServiceGroupIdentifier(Gateway.instance.env.backOfficeGroupId)),
-      metadata = Map(ApiKey.accessRightsMetadataKey -> rights)
-    )
-    assertEquals(await(Gateway.admin("/api/apikeys").post(Json.stringify(apikey.json))).status, 201)
-    eventually("the narrow admin key")(Gateway.instance.env.proxyState.apikey(apikey.clientId).isDefined)
-    val auth = (apikey.clientId, apikey.clientSecret)
+    val id   = (newWorkspace() \ "id").as[String]
+    val auth = Gateway.createAdminApikey(Json.obj("tenant" -> "default:rw", "teams" -> Json.arr("somebody-else:rw")))
     val seen = ok(call("GET", "/workspaces", auth = auth)).as[Seq[JsValue]]
     assert(!seen.exists(w => (w \ "id").as[String] == id), seen.toString)
     assertEquals(call("GET", s"/workspaces/$id", auth = auth).status, 404)

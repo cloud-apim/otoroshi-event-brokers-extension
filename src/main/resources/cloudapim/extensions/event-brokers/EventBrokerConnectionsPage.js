@@ -175,11 +175,11 @@ class EventBrokerConnectionsPage extends Component {
     }),
     'settings.sasl.username': input('string', 'SASL username'),
     'settings.sasl.password': input('password', 'SASL password'),
-    'settings.sasl.jaas_config': input('string', 'JAAS config', { help: 'Instead of a username and a password' }),
+    'settings.sasl.jaas_config': input('string', 'JAAS config', { help: 'Instead of a username and a password, with a login module of Kafka' }),
     'settings.tls.keystore_path': input('string', 'Keystore file'),
     'settings.tls.truststore_path': input('string', 'Truststore file'),
     'settings.tls.store_password': input('password', 'Keystore and truststore password'),
-    'settings.properties': input('object', 'Client properties', { help: 'Raw Kafka client properties, applied last' }),
+    'settings.properties': input('object', 'Client properties', { help: 'Kafka client properties that have no field here, applied last. The gateway decides which ones a connection may set' }),
     // rabbitmq
     'settings.addresses': input('array', 'Addresses', { placeholder: 'host:5672' }),
     'settings.virtual_host': input('string', 'Virtual host'),

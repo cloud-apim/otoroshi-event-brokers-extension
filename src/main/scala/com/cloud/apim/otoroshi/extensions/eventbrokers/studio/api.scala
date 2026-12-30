@@ -1,10 +1,10 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers.studio
 
-import com.cloud.apim.otoroshi.extensions.eventbrokers.ConnectionTryout
+import com.cloud.apim.otoroshi.extensions.eventbrokers.{ConnectionManager, ConnectionTryout}
 import com.cloud.apim.otoroshi.extensions.eventbrokers.analytics.EventBrokersQueries
 import com.cloud.apim.otoroshi.extensions.eventbrokers.entities.EventBrokerConnectionKind
 import com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.{ChannelOperation, EventBrokerPluginConfig, EventsGatewayConfig, GatewayAsyncApi, GatewayChannel, Scopes}
-import otoroshi.models.TenantId
+import otoroshi.models.{EntityLocation, TenantId}
 import otoroshi.next.analytics.queries.{AnalyticsRuntime, Filters}
 import otoroshi.next.extensions.*
 import otoroshi.next.models.NgRoute
@@ -341,9 +341,9 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       shared <- Future.sequence(ws.gateway.channels.map(_.binding.ref).distinct.filterNot(id => owned.exists(o => Connections.idOf(o) == id)).map(Connections.get))
     } yield owned ++ shared.flatten
 
-  /** the connections a channel may name: the workspace's, and the readable ones no workspace owns */
+  /** the connections a channel or a webhook may name: the workspace's, and the readable ones of its tenant no workspace owns */
   private def availableConnections(ws: Workspace)(using call: StudioApiRequest): Future[Seq[JsObject]] =
-    Connections.all().map(_.filter(c => owns(ws, c) || metaOf(c, MetaWorkspace).isEmpty))
+    Connections.all().map(_.filter(c => (owns(ws, c) || metaOf(c, MetaWorkspace).isEmpty) && ConnectionManager.reachable(EntityLocation.readFromKey(c), EntityLocation.readFromKey(ws.route))))
 
   private def workspaceConnection(ws: Workspace, id: String)(using call: StudioApiRequest): Future[JsObject] =
     workspaceConnections(ws).map(_.find(c => Connections.idOf(c) == id).getOrElse(throw notFound("connection not found")))
@@ -380,7 +380,7 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       _        <- ownedConnection(ws, id)
       _         = if (usedBy(ws, id).nonEmpty) throw conflict(s"the channels ${usedBy(ws, id).mkString(", ")} use this connection")
       webhooks <- Webhooks.list(ws.id)
-      _         = if (webhooks.exists(_.select("connection").asOptString.contains(id))) throw conflict("a webhook uses this connection")
+      _         = if (webhooks.exists(w => w.select("connection").asOptString.contains(id) || deadLettersOf(w).contains(id))) throw conflict("a webhook uses this connection")
       _        <- Connections.delete(id)
     } yield ()
   }
@@ -611,6 +611,10 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       case _                                                    => throw notFound("webhook not found")
     }
 
+  /** the connection a webhook names for its dead letters: none when they go where it reads */
+  private def deadLettersOf(webhook: JsObject): Option[String] =
+    objOf(webhook.select("dead_letter")).select("connection").asOptString.map(_.trim).filter(_.nonEmpty)
+
   private def saveWebhook(ws: Workspace, form: JsObject, existing: Option[JsObject])(using call: StudioApiRequest): Future[JsObject] = {
     writable(ws)
     val prev        = existing.getOrElse(Json.obj())
@@ -634,7 +638,13 @@ class EventsStudioApi(env: otoroshi.env.Env, ext: EventBrokersExtension) extends
       "dead_letter"   -> (if (has(form, "dead_letter")) obj(form, "dead_letter").map(d => d: JsValue).getOrElse(JsNull) else base.select("dead_letter").asOpt[JsValue].getOrElse(JsNull)),
       "metadata"      -> (objOf(base.select("metadata")) ++ workspaceMetadata(ws.id, "webhook", MetaChannel -> channel.name))
     )
-    (if (existing.isDefined) Webhooks.update(entity) else Webhooks.create(entity)).map(webhookJson)
+    // the connection it reads is the one of its channel; the other one is under the same rule as the ones of the channels
+    val dead        = deadLettersOf(entity).filterNot(id => id == channel.binding.ref || deadLettersOf(prev).contains(id))
+    for {
+      available <- availableConnections(ws)
+      _          = dead.filterNot(id => available.exists(c => Connections.idOf(c) == id)).foreach(id => throw badRequest(s"no connection '$id' this workspace may use"))
+      saved     <- if (existing.isDefined) Webhooks.update(entity) else Webhooks.create(entity)
+    } yield webhookJson(saved)
   }
 
   // -----------------------------------------------------------------------------------------------
