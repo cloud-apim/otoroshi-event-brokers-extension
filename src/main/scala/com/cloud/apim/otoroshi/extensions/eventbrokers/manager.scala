@@ -108,6 +108,10 @@ object Unavailability {
   final case class OtherTenant(connectionId: String) extends Unavailability {
     def message: String = s"the event broker connection '$connectionId' belongs to another tenant"
   }
+  /** the connection is the one of a tenant, and what asks for it is not saved: it is in no tenant yet */
+  final case class NotShared(connectionId: String) extends Unavailability {
+    def message: String = s"the event broker connection '$connectionId' is not shared with every tenant: what uses it has to be saved first"
+  }
   final case class NotConnected(connectionId: String, status: ConnectionStatus) extends Unavailability {
     def message: String = s"the event broker connection '$connectionId' is ${status.state.name}${status.error.map(e => s": $e").getOrElse("")}"
 
@@ -419,9 +423,19 @@ final class ConnectionManager(
   def acquire(id: String, from: EntityLocation): Either[Unavailability, ClientLease] =
     if (allows(id, from)) acquire(id) else Left(Unavailability.OtherTenant(id))
 
+  /** same, for what may be nowhere yet (a workflow that is not saved): without a location, the shared connections only */
+  def acquire(id: String, from: Option[EntityLocation]): Either[Unavailability, ClientLease] = from match {
+    case Some(location)     => acquire(id, location)
+    case None if shared(id) => acquire(id)
+    case None               => Left(Unavailability.NotShared(id))
+  }
+
   /** whether what is in `from` may use this connection. true for one that does not exist: `acquire` says so */
   def allows(id: String, from: EntityLocation): Boolean =
     locations.get(id).forall(ConnectionManager.reachable(_, from))
+
+  /** whether this connection is for every tenant. true for one that does not exist: `acquire` says so */
+  private def shared(id: String): Boolean = locations.get(id).forall(_.tenant.value == TenantId.all.value)
 
   def status(id: String): Option[ConnectionStatus] = slots.get(id).flatMap(_.status)
 

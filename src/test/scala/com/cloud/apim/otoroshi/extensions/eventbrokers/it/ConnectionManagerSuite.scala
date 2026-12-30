@@ -308,6 +308,12 @@ class ConnectionManagerSuite extends munit.FunSuite with FakeBrokers {
       }
       assertEquals(manager.acquire(ours, there), Left(Unavailability.OtherTenant(ours)))
       assertEquals(manager.acquire("nope", there), Left(Unavailability.UnknownConnection("nope")))
+      // for what may be nowhere yet: the shared ones
+      assert(manager.acquire(ours, Some(here)).isRight)
+      assertEquals(manager.acquire(ours, Some(there)), Left(Unavailability.OtherTenant(ours)))
+      assert(manager.acquire(shared, None).isRight)
+      assertEquals(manager.acquire(ours, None), Left(Unavailability.NotShared(ours)))
+      assertEquals(manager.acquire("nope", None), Left(Unavailability.UnknownConnection("nope")))
       // moved: the same client, for the other tenant
       val client = manager.acquire(ours, here).toOption.get.client
       manager.sync(Seq(connection(ours, tenant = "elsewhere"), connection(shared, tenant = "*")))

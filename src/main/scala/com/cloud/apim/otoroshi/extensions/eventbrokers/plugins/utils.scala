@@ -202,7 +202,7 @@ object PluginUtils {
       NgProxyEngineError.NgResultProxyEngineError(
         Results.InternalServerError(Json.obj("error" -> "connection_not_found", "error_description" -> reason.message))
       )
-    case Unavailability.OtherTenant(_)       =>
+    case Unavailability.OtherTenant(_) | Unavailability.NotShared(_) =>
       NgProxyEngineError.NgResultProxyEngineError(
         Results.InternalServerError(Json.obj("error" -> "connection_not_allowed", "error_description" -> reason.message))
       )

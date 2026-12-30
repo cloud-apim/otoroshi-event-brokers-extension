@@ -41,13 +41,14 @@ object Integrations {
     env.adminExtensions.extension[EventBrokersExtension].toRight("the event brokers extension is not enabled")
 
   private def lease(connection: String, from: Option[EntityLocation])(using env: Env): Either[String, ClientLease] =
-    extension.flatMap(e => from.map(e.connections.acquire(connection, _)).getOrElse(e.connections.acquire(connection)).left.map(_.message))
+    extension.flatMap(_.connections.acquire(connection, from).left.map(_.message))
 
   /**
    * publishes events through a connection: one result per event. `raw`: their data alone, without the
-   * cloudevents binding of the broker (no attributes anywhere). `from`: where what publishes is, when it is known
+   * cloudevents binding of the broker (no attributes anywhere). `from`: where what publishes is, none when it is not
+   * saved (it has the shared connections then)
    */
-  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, raw: Boolean = false, access: String = "workflow", from: Option[EntityLocation] = None)(using
+  def publish(connection: String, events: Seq[CloudEvent], options: JsObject, from: Option[EntityLocation], raw: Boolean = false, access: String = "workflow")(using
       env: Env,
       ec: ExecutionContext
   ): Future[Either[String, Seq[JsObject]]] = {
@@ -66,8 +67,8 @@ object Integrations {
     }
   }
 
-  /** reads at most `take` events within `within`, acking each one as it is handed over */
-  def consume(connection: String, options: JsObject, take: Int, within: FiniteDuration, from: Option[EntityLocation] = None)(using env: Env, ec: ExecutionContext): Future[Either[String, Seq[JsObject]]] = {
+  /** reads at most `take` events within `within`, acking each one as it is handed over. `from`: as for `publish` */
+  def consume(connection: String, options: JsObject, take: Int, within: FiniteDuration, from: Option[EntityLocation])(using env: Env, ec: ExecutionContext): Future[Either[String, Seq[JsObject]]] = {
     given Materializer = env.otoroshiMaterializer
     lease(connection, from) match {
       case Left(error)  => Future.successful(Left(error))
@@ -144,7 +145,7 @@ class EventBrokersPublishFunction extends WorkflowFunction {
         events(args) match {
           case Left(error)   => Future.successful(Left(WorkflowError(error)))
           case Right(events) =>
-            Integrations.publish(connection, events, (args \ "options").asOpt[JsObject].getOrElse(Json.obj()), from = from).map {
+            Integrations.publish(connection, events, (args \ "options").asOpt[JsObject].getOrElse(Json.obj()), from).map {
               case Left(error)    => Left(WorkflowError(error))
               case Right(results) => Right(Json.obj("results" -> results, "published" -> results.forall(r => (r \ "published").asOpt[Boolean].contains(true))))
             }

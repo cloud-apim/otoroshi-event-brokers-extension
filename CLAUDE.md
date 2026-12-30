@@ -61,7 +61,8 @@ Sources live in `src/main/scala/com/cloud/apim/otoroshi/extensions/eventbrokers/
   its client when the `ClientLease`s handed out are released or after the grace period. Plugins only
   ever `acquire` a lease (and release it, `lease.releasing(source)`); they never build a client. What
   belongs to an entity acquires with its location: `acquire(id, location)` refuses the connection of
-  another tenant (`*` is shared)
+  another tenant (`*` is shared), and `acquire(id, None)`, for what is not saved yet, gives the shared
+  ones only
 - **tls.scala** - `TlsMaterial`: what the `tls` settings of a connection name in the Otoroshi certificate
   store (by id or dn), as key / trust managers, an `SSLContext`, pem, or files of the client's own
   (`TlsFiles`, deleted on close). Every client gets its tls from there

@@ -10,7 +10,8 @@ The extension adds two functions to Otoroshi
 brokers* category.
 
 A workflow uses the connections of its organization, and those of all of them
-([Connections](../connections/overview.md#who-may-use-a-connection)).
+([Connections](../connections/overview.md#who-may-use-a-connection)). A new workflow has to be saved once
+to be tried with a connection of its organization: until then, it uses the shared ones.
 
 ## Publish
 

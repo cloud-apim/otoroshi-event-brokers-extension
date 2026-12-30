@@ -1,7 +1,8 @@
 package com.cloud.apim.otoroshi.extensions.eventbrokers.it
 
 import com.cloud.apim.otoroshi.extensions.eventbrokers.EventBrokersWorkflows
-import otoroshi.events.{CustomDataExporterContext, ExportResult}
+import otoroshi.events.{CustomDataExporterContext, ExportResult, Exporters}
+import otoroshi.models.{DataExporterConfig, DataExporterConfigFiltering, DataExporterConfigType, EntityLocation, ExporterRef, TenantId}
 import otoroshi.next.workflow.{WorkflowAdminExtension, WorkflowFunction, WorkflowRun}
 import otoroshi_plugins.com.cloud.apim.otoroshi.extensions.eventbrokers.plugins.*
 import play.api.libs.json.*
@@ -16,7 +17,8 @@ class IntegrationsSuite extends BrokerSuite {
 
   override def startBroker(): Unit = { Brokers.kafka; Brokers.rabbitmq; () }
 
-  lazy val kafka: String = Gateway.createConnection("kafka", Json.obj("bootstrap_servers" -> Json.arr(Brokers.kafka.getBootstrapServers)))
+  lazy val settings      = Json.obj("bootstrap_servers" -> Json.arr(Brokers.kafka.getBootstrapServers))
+  lazy val kafka: String = Gateway.createConnection("kafka", settings)
   lazy val ingester      = Gateway.brokerRoute[HttpEventsIngester](kafka)
   lazy val consumer      = Gateway.brokerRoute[HttpEventsConsumer](kafka)
 
@@ -33,11 +35,47 @@ class IntegrationsSuite extends BrokerSuite {
     "run"        -> "export"
   )
 
-  test("the data exporter: otoroshi events as cloudevents, the route as key") {
+  /** sends events as an exporter of this tenant does */
+  def exported(config: JsObject, events: Seq[JsValue], tenant: String = "default"): ExportResult = {
     implicit val env: otoroshi.env.Env = Gateway.instance.env
+    val id       = uniq("exporter")
+    val exporter = new Exporters.CustomExporter(DataExporterConfig(
+      enabled = true,
+      typ = DataExporterConfigType.Custom,
+      id = id,
+      name = id,
+      desc = "",
+      location = EntityLocation(tenant = TenantId(tenant)),
+      filtering = DataExporterConfigFiltering(),
+      projection = Json.obj(),
+      config = ExporterRef("", config)
+    ))
+    await(new EventBrokersDataExporter().send(events, CustomDataExporterContext(config, exporter)))
+  }
+
+  def run(workflow: String): WorkflowRun =
+    WorkflowRun(id = uniq("run"), attrs = otoroshi.utils.TypedMap.empty, env = Gateway.instance.env, workflow_ref = workflow, workflow = Json.obj())
+
+  /** a run of a workflow saved in this tenant */
+  def savedRun(tenant: String = "default"): WorkflowRun = {
+    val id  = uniq("workflow")
+    val res = await(Gateway.admin("/apis/plugins.otoroshi.io/v1/workflows").post(Json.stringify(Json.obj(
+      "_loc"        -> Json.obj("tenant" -> tenant, "teams" -> Json.arr("default")),
+      "id"          -> id,
+      "name"        -> id,
+      "description" -> "",
+      "tags"        -> Json.arr(),
+      "metadata"    -> Json.obj(),
+      "config"      -> Json.obj("kind" -> "workflow", "steps" -> Json.arr())
+    ))))
+    assert(res.status < 300, s"${res.status} ${res.body}")
+    eventually("the workflow in the state")(Gateway.instance.env.adminExtensions.extension[WorkflowAdminExtension].exists(_.workflow(id).isDefined))
+    run(id)
+  }
+
+  test("the data exporter: otoroshi events as cloudevents, the route as key") {
     val topic    = uniq("exported")
-    val exporter = new EventBrokersDataExporter()
-    val result   = await(exporter.send((0 until 2).map(otoroshiEvent), CustomDataExporterContext(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic)), null)))
+    val result   = exported(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic)), (0 until 2).map(otoroshiEvent))
     assertEquals(result, ExportResult.ExportResultSuccess)
     val events   = read(topic, 2)
     assertEquals(events.map(e => (e \ "id").as[String]), Seq("event-0", "event-1"))
@@ -49,9 +87,8 @@ class IntegrationsSuite extends BrokerSuite {
   }
 
   test("the data exporter, raw: the event alone") {
-    implicit val env: otoroshi.env.Env = Gateway.instance.env
     val topic  = uniq("raw-exported")
-    val result = await(new EventBrokersDataExporter().send(Seq(otoroshiEvent(5)), CustomDataExporterContext(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic), "format" -> "raw"), null)))
+    val result = exported(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic), "format" -> "raw"), Seq(otoroshiEvent(5)))
     assertEquals(result, ExportResult.ExportResultSuccess)
     val event  = read(topic, 1).head
     // no attributes went with it: read as a message of another producer
@@ -60,9 +97,12 @@ class IntegrationsSuite extends BrokerSuite {
   }
 
   test("the data exporter says what goes wrong") {
-    implicit val env: otoroshi.env.Env = Gateway.instance.env
-    val result = await(new EventBrokersDataExporter().send(Seq(otoroshiEvent(0)), CustomDataExporterContext(Json.obj("connection" -> "nope"), null)))
+    val result = exported(Json.obj("connection" -> "nope"), Seq(otoroshiEvent(0)))
     assert(result.isInstanceOf[ExportResult.ExportResultFailure], result.toString)
+    exported(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> uniq("exported"))), Seq(otoroshiEvent(0)), tenant = "elsewhere") match {
+      case ExportResult.ExportResultFailure(error) => assert(error.contains("another tenant"), error)
+      case other                                   => fail(other.toString)
+    }
   }
 
   test("workflow functions: publish, then consume") {
@@ -70,40 +110,48 @@ class IntegrationsSuite extends BrokerSuite {
     val topic   = uniq("workflow")
     val publish = WorkflowFunction.get(EventBrokersWorkflows.Publish).get
     val consume = WorkflowFunction.get(EventBrokersWorkflows.Consume).get
-    val done    = await(publish.call(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic), "data" -> message(3, "wf"), "type" -> "com.acme.thing")))
+    val run     = savedRun()
+    val done    = await(publish.callWithRun(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic), "data" -> message(3, "wf"), "type" -> "com.acme.thing"))(using env, summon, run))
     assertEquals(done.map(r => (r \ "published").as[Boolean]), Right(true))
-    val got     = await(consume.call(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic, "from" -> "earliest"), "take" -> 1, "within_ms" -> 20000)))
+    val got     = await(consume.callWithRun(Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> topic, "from" -> "earliest"), "take" -> 1, "within_ms" -> 20000))(using env, summon, run))
     val events  = got.map(r => (r \ "events").as[Seq[JsValue]]).getOrElse(fail(got.toString))
     assertEquals(numbers(events), Seq(3))
     assertEquals((events.head \ "type").as[String], "com.acme.thing")
-    assert(await(publish.call(Json.obj("options" -> Json.obj()))).isLeft)
+    assert(await(publish.callWithRun(Json.obj("options" -> Json.obj()))(using env, summon, run)).isLeft)
   }
 
   test("workflow functions: a workflow uses the connections of its tenant") {
     implicit val env: otoroshi.env.Env = Gateway.instance.env
-    def workflow(tenant: String): WorkflowRun = {
-      val id  = uniq("workflow")
-      val res = await(Gateway.admin("/apis/plugins.otoroshi.io/v1/workflows").post(Json.stringify(Json.obj(
-        "_loc"        -> Json.obj("tenant" -> tenant, "teams" -> Json.arr("default")),
-        "id"          -> id,
-        "name"        -> id,
-        "description" -> "",
-        "tags"        -> Json.arr(),
-        "metadata"    -> Json.obj(),
-        "config"      -> Json.obj("kind" -> "workflow", "steps" -> Json.arr())
-      ))))
-      assert(res.status < 300, s"${res.status} ${res.body}")
-      eventually("the workflow in the state")(env.adminExtensions.extension[WorkflowAdminExtension].exists(_.workflow(id).isDefined))
-      WorkflowRun(id = uniq("run"), attrs = otoroshi.utils.TypedMap.empty, env = env, workflow_ref = id, workflow = Json.obj())
-    }
     val args    = Json.obj("connection" -> kafka, "options" -> Json.obj("topic" -> uniq("workflow")), "data" -> message(0, "wf"))
     val publish = WorkflowFunction.get(EventBrokersWorkflows.Publish).get
     val consume = WorkflowFunction.get(EventBrokersWorkflows.Consume).get
-    val ours    = workflow("default")
-    val theirs  = workflow("elsewhere")
+    val ours    = savedRun()
+    val theirs  = savedRun("elsewhere")
     assertEquals(await(publish.callWithRun(args)(using env, summon, ours)).map(r => (r \ "published").as[Boolean]), Right(true))
     assert(await(publish.callWithRun(args)(using env, summon, theirs)).left.exists(_.message.contains("another tenant")))
     assert(await(consume.callWithRun(args)(using env, summon, theirs)).left.exists(_.message.contains("another tenant")))
+  }
+
+  test("workflow functions: before it is saved, a workflow uses the shared connections") {
+    implicit val env: otoroshi.env.Env = Gateway.instance.env
+    val shared   = Gateway.createConnection("kafka", settings, tenant = "*")
+    val topic    = uniq("workflow")
+    val publish  = WorkflowFunction.get(EventBrokersWorkflows.Publish).get
+    val consume  = WorkflowFunction.get(EventBrokersWorkflows.Consume).get
+    val unsaved  = run(uniq("workflow"))
+    def args(connection: String) = Json.obj("connection" -> connection, "options" -> Json.obj("topic" -> topic, "from" -> "earliest"), "take" -> 1, "within_ms" -> 20000)
+    def event(connection: String) = Json.obj("connection" -> connection, "options" -> Json.obj("topic" -> topic), "data" -> message(0, "wf"))
+    assertEquals(await(publish.callWithRun(event(shared))(using env, summon, unsaved)).map(r => (r \ "published").as[Boolean]), Right(true))
+    assertEquals(await(consume.callWithRun(args(shared))(using env, summon, unsaved)).map(r => numbers((r \ "events").as[Seq[JsValue]])), Right(Seq(0)))
+    Seq(
+      publish.callWithRun(event(kafka))(using env, summon, unsaved),
+      consume.callWithRun(args(kafka))(using env, summon, unsaved),
+      publish.call(event(kafka)),
+      consume.call(args(kafka))
+    ).foreach { refused =>
+      val result = await(refused)
+      assert(result.left.exists(_.message.contains("has to be saved first")), result.toString)
+    }
   }
 
   /** answers each request of `requests` on `replies`, with its data echoed, until `count` are answered */
